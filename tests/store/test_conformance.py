@@ -231,3 +231,16 @@ def test_many_records(store: VectorStore) -> None:
     assert len(store.query([1.0, 0.0], k=300)) == 300
     store.delete(store.ids({"n": {"$lt": 2000}}))
     assert store.count() == 500
+
+
+def test_common_words_do_not_hide_rare_ones(store: VectorStore) -> None:
+    texts = [f"the item {i}" for i in range(1200)]
+    texts[700] = "the zebra"
+    store.upsert(
+        [
+            EmbeddingRecord(id=str(i), embedding=(1.0, 0.0), document=t, metadata={"n": i})
+            for i, t in enumerate(texts)
+        ]
+    )
+    assert store.keyword_search("where is the zebra", k=3)[0].id == "700"
+    assert len(store.keyword_search("the", k=3)) == 3

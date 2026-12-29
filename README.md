@@ -121,7 +121,7 @@ QdrantStore("http://localhost:6333", collection="docs")
 QdrantStore(path="./.qdrant")
 ```
 
-use memory for tests, chroma for one app on one machine, and postgres or qdrant when several servers share the data or it grows past a few hundred thousand chunks. they all pass the same tests, so switching is one line plus indexing again.
+use memory for tests, chroma for one app on one machine, and postgres or qdrant when several servers share the data or it grows past about 50,000 chunks, where keyword search in memory and chroma gets slow. they all pass the same tests, so switching is one line plus indexing again.
 
 ### Searching
 

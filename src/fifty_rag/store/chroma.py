@@ -153,7 +153,7 @@ class ChromaStore:
         """Return up to ``k`` matching records that share a word with ``query``, best first.
 
         Chroma has no ranked keyword search, so every chunk holding one of the words is read
-        and scored here. With hundreds of thousands of chunks, prefer Postgres or Qdrant.
+        and scored here. Past about 50,000 chunks, prefer Postgres or Qdrant.
         """
         chroma_where = _to_chroma_where(where)
         terms = sorted(set(tokenize(query)))

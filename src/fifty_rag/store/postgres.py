@@ -6,7 +6,7 @@ servers share one collection, or when you already run PostgreSQL.
 
 from __future__ import annotations
 
-import threading
+import weakref
 from collections.abc import Callable, Sequence
 from typing import Any, Final, TypeVar
 
@@ -20,6 +20,7 @@ _T = TypeVar("_T")
 # pgvector can index up to 2000 dimensions as `vector` and up to 4000 as `halfvec`.
 _MAX_VECTOR_DIM: Final[int] = 2000
 _MAX_HALFVEC_DIM: Final[int] = 4000
+_LARGE_TABLE: Final[int] = 1000
 _SQL_OPS: Final = {"$gt": ">", "$gte": ">=", "$lt": "<", "$lte": "<="}
 
 
@@ -49,10 +50,11 @@ class PostgresStore:
         self._name = table
         self._table = sql.Identifier(table)
         self._dim: int | None = None
-        self._lock = threading.Lock()
         self._pool = ConnectionPool(
             url, min_size=0, max_size=max_connections, timeout=15, open=True
         )
+        # Otherwise its threads complain when the program ends without close().
+        weakref.finalize(self, self._pool.close)
 
     def __repr__(self) -> str:
         return f"PostgresStore(table={self._name!r})"
@@ -146,7 +148,12 @@ class PostgresStore:
                 + self._sql.SQL(") FROM unnest(%s::text[]) WITH ORDINALITY q(term, n) ORDER BY n"),
                 [*params, terms],
             ).fetchall()
-            weights = [idf(total, n) for (n,) in containing]
+            counts = [n for (n,) in containing]
+            weights = [idf(total, n) for n in counts]
+            # Reading every row because of a word like "the" is slow and finds nothing useful.
+            required = terms
+            if total > _LARGE_TABLE:
+                required = [t for t, n in zip(terms, counts, strict=True) if n < total / 5] or terms
             rows = conn.execute(
                 self._format(
                     "SELECT id, document, metadata, s.score FROM {t} CROSS JOIN LATERAL ("
@@ -162,7 +169,7 @@ class PostgresStore:
                     *(BM25_K1, BM25_K1, BM25_B, BM25_B, average or 1.0),
                     terms,
                     weights,
-                    terms,
+                    required,
                     *params,
                     k,
                 ],
