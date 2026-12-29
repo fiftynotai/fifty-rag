@@ -40,10 +40,11 @@ Changelog = "https://github.com/fiftynotai/fifty-rag/blob/main/CHANGELOG.md"
 [project.optional-dependencies]
 # Oldest version that accepts None to remove a metadata key.
 chroma = ["chromadb>=1.1.0"]
-postgres = ["psycopg[binary,pool]>=3.2.0"]
-qdrant = ["qdrant-client>=1.12.0"]
+postgres = ["psycopg[binary,pool]>=3.2.1"]
+# Older clients accept wrong vector sizes when used without a server.
+qdrant = ["qdrant-client>=1.20.0"]
 excel = ["openpyxl>=3.1.0"]
-ocr = ["pypdfium2>=4.30.0", "pillow>=10.0.0"]
+ocr = ["pypdfium2>=4.30.0", "pillow>=10.1.0"]
 agent = ["fifty-agent-sdk>=1.1.0"]
 all = ["fifty-rag[chroma,postgres,qdrant,excel,ocr,agent]"]
 dev = [
