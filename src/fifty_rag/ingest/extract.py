@@ -1,7 +1,7 @@
-"""Text extraction for PDF, DOCX, TXT and Markdown files. No OCR.
+"""Read a file's text: picks the reader by suffix, and uses OCR where there is no text.
 
-A scanned PDF has no text layer and extracts to nothing; the ingest layer reports that
-as :class:`~fifty_rag.errors.EmptyDocumentError`.
+Without an OCR engine a scanned PDF extracts to nothing; the ingest layer reports that as
+:class:`~fifty_rag.errors.EmptyDocumentError`.
 """
 
 from __future__ import annotations
@@ -9,6 +9,7 @@ from __future__ import annotations
 import html
 import re
 import zipfile
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Final
 
@@ -16,16 +17,42 @@ from pypdf import PdfReader
 from pypdf.errors import PyPdfError
 
 from fifty_rag.errors import ExtractionError
-from fifty_rag.ingest.models import Ext, PageText
+from fifty_rag.ingest.formats import READERS, Extracted, decode
+from fifty_rag.ingest.models import PageText
+from fifty_rag.ingest.ocr import OCR, render_pdf_pages
 
-SUFFIXES: Final[dict[str, Ext]] = {
+SUFFIXES: Final[dict[str, str]] = {
     ".pdf": "pdf",
     ".docx": "docx",
+    ".pptx": "pptx",
+    ".xlsx": "xlsx",
+    ".xlsm": "xlsx",
+    ".odt": "odt",
+    ".epub": "epub",
+    ".html": "html",
+    ".htm": "html",
+    ".xhtml": "html",
+    ".eml": "eml",
+    ".csv": "csv",
+    ".tsv": "csv",
+    ".json": "json",
+    ".jsonl": "jsonl",
+    ".ndjson": "jsonl",
     ".txt": "txt",
+    ".text": "txt",
+    ".rst": "txt",
     ".md": "md",
     ".markdown": "md",
 }
 """Supported file suffixes and the format each one is read as."""
+
+IMAGE_SUFFIXES: Final[frozenset[str]] = frozenset(
+    {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp", ".webp"}
+)
+"""Image suffixes, read only when there is an OCR engine."""
+
+Loader = Callable[[Path], str]
+"""Your own reader for a file type: a path in, Markdown or plain text out."""
 
 # Word splits one word across runs, so plain tags are removed without a gap. Paragraph
 # ends and breaks become newlines, which the chunker uses to find headings.
@@ -33,10 +60,13 @@ _DOCX_NEWLINE_RE = re.compile(r"</w:p>|<w:(?:br|cr)\b[^>]*>")
 _DOCX_TAB_RE = re.compile(r"<w:tab\b[^>]*/>")
 # Field codes (e.g. a table of contents) and deleted tracked text are not visible text.
 _DOCX_HIDDEN_RE = re.compile(r"<w:(instrText|delText)\b[^>]*>.*?</w:\1>", re.DOTALL)
+_DOCX_STYLE_RE = re.compile(r'<w:pStyle\b[^>]*?w:val="([^"]*)"[^>]*>')
+_DOCX_STYLE_DEF_RE = re.compile(r'<w:style\b[^>]*?w:styleId="([^"]*)".*?</w:style>', re.DOTALL)
+_DOCX_HEADING_NAME_RE = re.compile(r'<w:name w:val="(?:heading ([1-9])|(title))"', re.IGNORECASE)
 _XML_TAG_RE = re.compile(r"<[^>]+>")
 
 
-def format_of(path: Path) -> Ext:
+def format_of(path: Path) -> str:
     """Return the format ``path`` is read as.
 
     Raises:
@@ -70,17 +100,31 @@ def extract_pdf_pages(path: Path) -> list[str]:
 def extract_docx_text(path: Path) -> str:
     """Return the raw body text of a DOCX file, one line per paragraph.
 
+    Paragraphs in a heading style start with ``#``.
+
     Raises:
         ExtractionError: If the archive is corrupt or has no body.
     """
     try:
         with zipfile.ZipFile(path) as archive:
             raw = archive.read("word/document.xml").decode("utf-8", "replace")
+            styles = ""
+            if "word/styles.xml" in archive.namelist():
+                styles = archive.read("word/styles.xml").decode("utf-8", "replace")
     except (zipfile.BadZipFile, KeyError, OSError) as exc:
         raise ExtractionError(
             f"cannot read DOCX {path.name!r}: {exc}",
             context={"file": path.name},
         ) from exc
+    # Style ids are translated in some languages of Word; the names in styles.xml are not.
+    levels = {
+        style[1]: int(name[1] or 1)
+        for style in _DOCX_STYLE_DEF_RE.finditer(styles)
+        if (name := _DOCX_HEADING_NAME_RE.search(style[0]))
+    }
+    raw = _DOCX_STYLE_RE.sub(
+        lambda m: "#" * min(levels[m[1]], 6) + " " if m[1] in levels else "", raw
+    )
     raw = _DOCX_HIDDEN_RE.sub("", raw)
     raw = _DOCX_NEWLINE_RE.sub("\n", raw)
     raw = _DOCX_TAB_RE.sub(" ", raw)
@@ -88,35 +132,67 @@ def extract_docx_text(path: Path) -> str:
 
 
 def extract_plain_text(path: Path) -> str:
-    """Return the contents of a UTF-8 text file (a byte-order mark is dropped).
+    """Return the contents of a UTF-8 or UTF-16 text file (a byte-order mark is dropped).
 
     Raises:
         ExtractionError: If the file is unreadable or not UTF-8.
     """
     try:
-        return path.read_text(encoding="utf-8-sig")
-    except (OSError, UnicodeDecodeError) as exc:
+        return decode(path.read_bytes(), path.name)
+    except OSError as exc:
         raise ExtractionError(
             f"cannot read text file {path.name!r}: {exc}",
             context={"file": path.name},
         ) from exc
 
 
-def extract_pages(path: Path) -> list[PageText]:
-    """Extract raw page texts, choosing the reader by file suffix.
+def extract(
+    path: Path, *, ocr: OCR | None = None, loaders: Mapping[str, Loader] | None = None
+) -> Extracted:
+    """Read a file with the reader for its suffix. ``loaders`` come before built-in readers.
 
     Raises:
         ExtractionError: If the file is unreadable or of an unsupported type.
     """
-    ext = format_of(path)
-    if ext == "pdf":
-        return [PageText(index=i, text=t) for i, t in enumerate(extract_pdf_pages(path))]
-    text = extract_docx_text(path) if ext == "docx" else extract_plain_text(path)
-    return [PageText(index=0, text=text)]
+    suffix = path.suffix.lower()
+    try:
+        if loaders and suffix in loaders:
+            return Extracted([loaders[suffix](path)], markdown=True)
+        if ocr is not None and suffix in IMAGE_SUFFIXES:
+            return Extracted([ocr(path.read_bytes())])
+        ext = format_of(path)
+        if ext in READERS:
+            return READERS[ext](path)
+        if ext == "pdf":
+            pages = extract_pdf_pages(path)
+            blank = [i for i, text in enumerate(pages) if not text.strip()]
+            if ocr is not None and blank:
+                for i, image in zip(blank, render_pdf_pages(path, blank), strict=True):
+                    pages[i] = ocr(image)
+            return Extracted(pages)
+        if ext == "docx":
+            text = extract_docx_text(path)
+            return Extracted([text], markdown=re.search(r"^#{1,6} \S", text, re.M) is not None)
+        return Extracted([extract_plain_text(path)], markdown=ext == "md")
+    except ExtractionError:
+        raise
+    except Exception as exc:  # parsers raise many unrelated types on a damaged file
+        raise ExtractionError(
+            f"cannot read {path.name!r}: {type(exc).__name__}: {exc}",
+            context={"file": path.name, "wrapped": type(exc).__name__},
+        ) from exc
+
+
+def extract_pages(path: Path) -> list[PageText]:
+    """Return only the page texts of :func:`extract`."""
+    return [PageText(index=i, text=text) for i, text in enumerate(extract(path).pages)]
 
 
 __all__ = [
+    "IMAGE_SUFFIXES",
     "SUFFIXES",
+    "Loader",
+    "extract",
     "extract_docx_text",
     "extract_pages",
     "extract_pdf_pages",

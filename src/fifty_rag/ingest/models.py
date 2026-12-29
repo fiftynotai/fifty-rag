@@ -2,20 +2,25 @@
 
 from __future__ import annotations
 
-from typing import Final, Literal
+import re
+from typing import Final
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-Ext = Literal["pdf", "docx", "txt", "md"]
 Scalar = str | int | float | bool
 """A value that can be stored as metadata and filtered on."""
+
+UNSAFE_KEY_RE: Final = re.compile(r"[.\"\\\[\]\x00-\x1f]")
+"""Characters that mean something else in a database's own path syntax."""
 
 RESERVED_METADATA_KEYS: Final[frozenset[str]] = frozenset(
     {
         "doc_id",
         "file",
+        "fingerprint",
         "heading_path",
         "index",
+        "indexed_prefix",
         "lang",
         "page_first",
         "page_last",
@@ -35,11 +40,15 @@ def check_custom_metadata(metadata: dict[str, Scalar]) -> dict[str, Scalar]:
         raise ValueError(f"reserved metadata key(s): {', '.join(clash)}")
     if any(not key or key.startswith(("$", "chroma:")) for key in metadata):
         raise ValueError("metadata keys must be non-empty and not start with '$' or 'chroma:'")
+    if any(UNSAFE_KEY_RE.search(key) for key in metadata):
+        raise ValueError(
+            "metadata keys cannot contain dots, quotes, brackets or control characters"
+        )
     return metadata
 
 
 class PageText(BaseModel):
-    """One page of text. Formats without pages (DOCX, TXT, MD) have a single page 0."""
+    """One page, slide or sheet of text. Other formats have a single page 0."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -75,9 +84,10 @@ class IngestedDocument(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     metadata: DocumentMetadata
-    ext: Ext = Field(description="Format the text came from.")
+    ext: str = Field(min_length=1, description="Format the text came from, e.g. 'pdf'.")
     text: str = Field(description="Whole-document text (pages joined by newlines).")
     pages: tuple[PageText, ...] = Field(description="Per-page text in document order.")
+    markdown: bool = Field(default=False, description="Whether '#' lines are headings.")
 
     @property
     def page_count(self) -> int:
@@ -88,7 +98,6 @@ class IngestedDocument(BaseModel):
 __all__ = [
     "RESERVED_METADATA_KEYS",
     "DocumentMetadata",
-    "Ext",
     "IngestedDocument",
     "PageText",
     "Scalar",

@@ -15,7 +15,8 @@ from pydantic import BaseModel, ConfigDict
 
 from fifty_rag.errors import VectorStoreError
 from fifty_rag.store.filters import Where, parse_where
-from fifty_rag.store.models import EmbeddingRecord, StoreHit
+from fifty_rag.store.keywords import bm25, tokenize
+from fifty_rag.store.models import EmbeddingRecord, StoredChunk, StoreHit
 
 DEFAULT_COLLECTION: Final[str] = "fifty_rag"
 _DEFAULT_BATCH: Final[int] = 5000
@@ -50,6 +51,20 @@ def _to_chroma_where(where: Where | None) -> dict[str, Any] | None:
     if not clauses:
         return None
     return clauses[0] if len(clauses) == 1 else {"$and": clauses}
+
+
+# Chroma can only look for text inside the document, so the normalized words are stored
+# after the text, behind a separator that is removed again on the way out.
+_SEPARATOR: Final[str] = "\x1e"
+
+
+def _pack(record: EmbeddingRecord) -> str:
+    return f"{record.document}{_SEPARATOR} {' '.join(record.tokens)} "
+
+
+def _unpack(packed: str) -> tuple[str, list[str]]:
+    document, separator, words = packed.rpartition(_SEPARATOR)
+    return (document, words.split()) if separator else (packed, tokenize(packed))
 
 
 class ChromaStore:
@@ -93,7 +108,7 @@ class ChromaStore:
                 collection.upsert(
                     ids=[r.id for r in batch],
                     embeddings=[list(r.embedding) for r in batch],
-                    documents=[r.document for r in batch],
+                    documents=[_pack(r) for r in batch],
                     metadatas=[{**gone.get(r.id, {}), **r.metadata} for r in batch],
                 )
 
@@ -124,7 +139,7 @@ class ChromaStore:
             return [
                 StoreHit(
                     id=record_id,
-                    document=document,
+                    document=_unpack(document)[0],
                     metadata=dict(metadata),
                     # Cosine distance is 1 - similarity.
                     score=min(1.0, max(0.0, 1.0 - float(distance))),
@@ -133,6 +148,55 @@ class ChromaStore:
             ]
 
         return self._run("query", run)
+
+    def keyword_search(self, query: str, *, k: int, where: Where | None = None) -> list[StoreHit]:
+        """Return up to ``k`` matching records that share a word with ``query``, best first.
+
+        Chroma has no ranked keyword search, so every chunk holding one of the words is read
+        and scored here. With hundreds of thousands of chunks, prefer Postgres or Qdrant.
+        """
+        chroma_where = _to_chroma_where(where)
+        terms = sorted(set(tokenize(query)))
+        if not terms:
+            return []
+        clauses: list[dict[str, Any]] = [{"$contains": f" {term} "} for term in terms]
+        contains = clauses[0] if len(clauses) == 1 else {"$or": clauses}
+        found = self._run("get", lambda c: self._read(c, chroma_where, contains=contains))
+        total = self.count() if where is None else len(self.ids(where))
+        scores = bm25(query, [tokens for _, tokens in found], total=max(total, len(found)))
+        hits = [
+            StoreHit(**chunk.model_dump(), score=score)
+            for (chunk, _), score in zip(found, scores, strict=True)
+            if score > 0
+        ]
+        hits.sort(key=lambda h: -h.score)
+        return hits[:k]
+
+    def get(self, where: Where | None = None, *, limit: int | None = None) -> list[StoredChunk]:
+        """Return the matching records."""
+        chroma_where = _to_chroma_where(where)
+        found = self._run("get", lambda c: self._read(c, chroma_where, limit=limit))
+        return [chunk for chunk, _ in found]
+
+    @staticmethod
+    def _read(
+        collection: Any,
+        where: dict[str, Any] | None,
+        *,
+        contains: dict[str, Any] | None = None,
+        limit: int | None = None,
+    ) -> list[tuple[StoredChunk, list[str]]]:
+        raw = collection.get(
+            where=where, where_document=contains, limit=limit, include=["documents", "metadatas"]
+        )
+        found = []
+        for record_id, packed, metadata in zip(
+            raw["ids"], raw["documents"], raw["metadatas"], strict=True
+        ):
+            document, tokens = _unpack(packed)
+            chunk = StoredChunk(id=record_id, document=document, metadata=dict(metadata))
+            found.append((chunk, tokens))
+        return found
 
     def ids(self, where: Where | None = None) -> list[str]:
         """Return the ids of all matching records."""

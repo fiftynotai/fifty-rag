@@ -80,7 +80,7 @@ def test_arabic_pdf_codepoints_survive_extraction(tmp_path: Path) -> None:
 
 
 def test_unsupported_format_raises(tmp_path: Path) -> None:
-    p = tmp_path / "note.csv"
+    p = tmp_path / "note.xyz"
     p.write_text("plain text", encoding="utf-8")
     with pytest.raises(ExtractionError):
         extract_pages(p)

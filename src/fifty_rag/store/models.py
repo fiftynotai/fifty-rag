@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from fifty_rag.chunk.models import Chunk
 from fifty_rag.ingest.models import Scalar
+from fifty_rag.store.keywords import tokenize
 
 
 class EmbeddingRecord(BaseModel):
@@ -20,17 +21,34 @@ class EmbeddingRecord(BaseModel):
     embedding: tuple[float, ...] = Field(description="The chunk's vector.")
     document: str = Field(min_length=1, description="The chunk's text.")
     metadata: dict[str, Scalar] = Field(description="Flat metadata, usable in filters.")
+    keywords: str = Field(
+        default="", description="Extra words keyword search finds the chunk by, e.g. its title."
+    )
+
+    @property
+    def tokens(self) -> list[str]:
+        """The words keyword search finds this record by."""
+        return tokenize(f"{self.keywords}\n{self.document}")
 
 
-class StoreHit(BaseModel):
-    """One search hit as a store returns it."""
+class StoredChunk(BaseModel):
+    """One chunk as a store returns it."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     id: str
     document: str
     metadata: dict[str, Scalar]
-    score: float = Field(ge=0, le=1, description="Cosine similarity, clamped to [0, 1].")
+
+
+class StoreHit(StoredChunk):
+    """One search hit."""
+
+    score: float = Field(
+        ge=0,
+        description="From query(): cosine similarity in [0, 1]. From keyword_search(): a BM25 "
+        "score, only good for ordering the hits of one search.",
+    )
 
 
 def deterministic_id(*, doc_id: str, lang: str | None, pages: tuple[int, ...], index: int) -> str:
@@ -63,7 +81,8 @@ def build_record(chunk: Chunk, embedding: tuple[float, ...]) -> EmbeddingRecord:
         embedding=embedding,
         document=chunk.text,
         metadata=metadata,
+        keywords=chunk.context_header,
     )
 
 
-__all__ = ["EmbeddingRecord", "StoreHit", "build_record", "deterministic_id"]
+__all__ = ["EmbeddingRecord", "StoreHit", "StoredChunk", "build_record", "deterministic_id"]

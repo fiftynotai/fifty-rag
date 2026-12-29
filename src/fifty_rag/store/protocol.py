@@ -6,7 +6,7 @@ from collections.abc import Sequence
 from typing import Protocol, runtime_checkable
 
 from fifty_rag.store.filters import Where
-from fifty_rag.store.models import EmbeddingRecord, StoreHit
+from fifty_rag.store.models import EmbeddingRecord, StoredChunk, StoreHit
 
 
 @runtime_checkable
@@ -16,7 +16,7 @@ class VectorStore(Protocol):
     Implementations raise :class:`~fifty_rag.errors.VectorStoreError` when the backend
     fails and ``ValueError`` for an invalid filter (:func:`~fifty_rag.store.filters.parse_where`
     does that check). ``tests/store/test_conformance.py`` in the repository is the suite
-    both built-in stores pass.
+    the built-in stores pass.
     """
 
     def upsert(self, records: Sequence[EmbeddingRecord]) -> int:
@@ -27,6 +27,18 @@ class VectorStore(Protocol):
         self, vector: Sequence[float], *, k: int, where: Where | None = None
     ) -> list[StoreHit]:
         """Return up to ``k`` records matching ``where``, most similar first."""
+        ...
+
+    def keyword_search(self, query: str, *, k: int, where: Where | None = None) -> list[StoreHit]:
+        """Return up to ``k`` records sharing a word with ``query``, best first.
+
+        Use :func:`~fifty_rag.store.keywords.tokenize` on the query and
+        ``EmbeddingRecord.tokens`` on what is stored, so every store finds the same words.
+        """
+        ...
+
+    def get(self, where: Where | None = None, *, limit: int | None = None) -> list[StoredChunk]:
+        """Return records matching ``where``, in no particular order."""
         ...
 
     def ids(self, where: Where | None = None) -> list[str]:

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from fifty_rag.ingest.models import DocumentMetadata, Ext, IngestedDocument, PageText
+from fifty_rag.ingest.models import DocumentMetadata, IngestedDocument, PageText
 from fifty_rag.ingest.normalize import normalize_text
 
 
@@ -11,7 +11,7 @@ def make_document(
     *,
     doc_id: str = "test-guide",
     lang: str | None = "en",
-    ext: Ext = "pdf",
+    ext: str = "pdf",
     normalize: bool = True,
 ) -> IngestedDocument:
     """Build an :class:`IngestedDocument` from per-page raw strings.

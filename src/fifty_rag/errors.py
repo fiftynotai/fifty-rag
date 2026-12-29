@@ -35,7 +35,7 @@ class ExtractionError(IngestionError):
 
 
 class EmptyDocumentError(IngestionError):
-    """A document was read but holds no text, such as a scanned PDF. There is no OCR."""
+    """A document was read but holds no text, such as a scanned PDF without OCR."""
 
 
 class ManifestError(RagError):
@@ -54,6 +54,14 @@ class VectorStoreError(EmbeddingError):
     """A vector-store operation failed."""
 
 
+class ChatError(RagError):
+    """A chat model failed to write an answer."""
+
+
+class EvaluationError(RagError):
+    """A file of evaluation cases is unreadable or malformed."""
+
+
 class RerankError(RagError):
     """A rerank request failed or its answer could not be parsed.
 
@@ -63,9 +71,11 @@ class RerankError(RagError):
 
 
 __all__ = [
+    "ChatError",
     "EmbeddingBackendError",
     "EmbeddingError",
     "EmptyDocumentError",
+    "EvaluationError",
     "ExtractionError",
     "IngestionError",
     "ManifestError",

@@ -12,6 +12,7 @@ from typing import Any, Final
 
 import httpx
 
+from fifty_rag._http import post_json
 from fifty_rag.embed.models import EmbeddingResult
 from fifty_rag.errors import EmbeddingBackendError
 
@@ -33,6 +34,7 @@ class OpenAICompatibleEmbedder:
             (``embed_query``); documents are never prefixed. ``None`` (the
             default) disables the prefix entirely.
         timeout: Per-request timeout in seconds.
+        max_retries: Extra tries when the server is busy or cannot be reached.
         http_client: Optional pre-built :class:`httpx.Client` (inject a
             ``MockTransport`` in tests). When omitted, the embedder owns its own.
     """
@@ -45,11 +47,13 @@ class OpenAICompatibleEmbedder:
         model: str,
         query_instruction: str | None = None,
         timeout: float = 60.0,
+        max_retries: int = 3,
         http_client: httpx.Client | None = None,
     ) -> None:
         self._api_key = api_key
         self._base_url = base_url.rstrip("/")
         self._model = model
+        self._max_retries = max_retries
         self._query_instruction = query_instruction
         if http_client is not None:
             self._client = http_client
@@ -123,7 +127,9 @@ class OpenAICompatibleEmbedder:
         """POST and return decoded JSON; wrap every failure into a backend error."""
         ctx: dict[str, Any] = {"backend": "openai", "model": self._model, "n_inputs": n_inputs}
         try:
-            response = self._client.post(url, json=body, headers=self._headers())
+            response = post_json(
+                self._client, url, body=body, headers=self._headers(), max_retries=self._max_retries
+            )
         except httpx.HTTPError as exc:
             _log.debug(
                 "openai_embed.transport_error wrapped=%s model=%s", type(exc).__name__, self._model

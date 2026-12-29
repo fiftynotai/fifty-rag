@@ -12,6 +12,7 @@ from typing import Any, Final
 
 import httpx
 
+from fifty_rag._http import post_json
 from fifty_rag.embed.models import EmbeddingResult
 from fifty_rag.embed.protocol import TaskType
 from fifty_rag.errors import EmbeddingBackendError
@@ -38,6 +39,7 @@ class GeminiEmbedder:
         model: Embedding model id (default ``"gemini-embedding-2"``).
         base_url: API base; defaults to the public endpoint.
         timeout: Per-request timeout in seconds.
+        max_retries: Extra tries when the server is busy or cannot be reached.
         http_client: Optional pre-built :class:`httpx.Client` — inject a
             ``MockTransport``-backed client in tests. When omitted, the embedder
             builds and owns its own client.
@@ -50,11 +52,13 @@ class GeminiEmbedder:
         model: str = "gemini-embedding-2",
         base_url: str | None = None,
         timeout: float = 60.0,
+        max_retries: int = 3,
         http_client: httpx.Client | None = None,
     ) -> None:
         # Stored private; surfaced only via the key header in _headers().
         self._api_key = api_key
         self._model = model
+        self._max_retries = max_retries
         self._base_url = (base_url or _DEFAULT_BASE_URL).rstrip("/")
         if http_client is not None:
             self._client = http_client
@@ -125,7 +129,9 @@ class GeminiEmbedder:
         """
         ctx: dict[str, Any] = {"backend": "gemini", "model": self._model, "n_inputs": n_inputs}
         try:
-            response = self._client.post(url, json=body, headers=self._headers())
+            response = post_json(
+                self._client, url, body=body, headers=self._headers(), max_retries=self._max_retries
+            )
         except httpx.HTTPError as exc:
             _log.debug(
                 "gemini.transport_error wrapped=%s model=%s", type(exc).__name__, self._model

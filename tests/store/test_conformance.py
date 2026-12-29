@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 
 from fifty_rag.errors import VectorStoreError
-from fifty_rag.store import EmbeddingRecord, VectorStore
+from fifty_rag.store import EmbeddingRecord, VectorStore, Where
 
 
 def _record(
@@ -24,6 +24,8 @@ def test_empty_store(store: VectorStore) -> None:
     assert store.count() == 0
     assert store.ids() == []
     assert store.query([1.0, 0.0], k=3) == []
+    assert store.keyword_search("word", k=3) == []
+    assert store.get() == []
     assert store.upsert([]) == 0
     store.delete([])
 
@@ -129,6 +131,8 @@ def test_filters(store: VectorStore, where: dict[str, object] | None, expected: 
         {"team": ["a", 1]},
         {"$or": "x"},
         {"": "x"},
+        {"a.b": "x"},
+        {'a"b': "x"},
     ],
 )
 def test_invalid_filter_raises_instead_of_matching(
@@ -139,3 +143,91 @@ def test_invalid_filter_raises_instead_of_matching(
         store.query([1.0, 0.0], k=1, where=where)  # type: ignore[arg-type]
     with pytest.raises(ValueError):
         store.ids(where)  # type: ignore[arg-type]
+
+
+def test_filter_on_unusual_keys(store: VectorStore) -> None:
+    store.upsert([_record("a", **{"my key-é%s": "x"}), _record("b")])
+    assert store.ids({"my key-é%s": "x"}) == ["a"]
+
+
+def test_get(store: VectorStore) -> None:
+    store.upsert([_record("a", team="x"), _record("b", team="x"), _record("c")])
+    assert {c.id for c in store.get({"team": "x"})} == {"a", "b"}
+    assert len(store.get(limit=2)) == 2
+    (chunk,) = store.get({"team": "x", "k": 1}, limit=1)
+    assert chunk.document == f"text {chunk.id}"
+    assert chunk.metadata == {"k": 1, "team": "x"}
+
+
+def _texts(store: VectorStore, *texts: str) -> None:
+    store.upsert(
+        [
+            EmbeddingRecord(
+                id=str(i), embedding=(1.0, 0.0), document=text, metadata={"n": i}, keywords="Guide"
+            )
+            for i, text in enumerate(texts)
+        ]
+    )
+
+
+def _found(store: VectorStore, query: str, k: int = 9, where: Where | None = None) -> list[str]:
+    hits = store.keyword_search(query, k=k, where=where)
+    assert [h.score for h in hits] == sorted((h.score for h in hits), reverse=True)
+    return [h.id for h in hits]
+
+
+def test_keyword_search_ranks_rare_words_first(store: VectorStore) -> None:
+    _texts(
+        store,
+        "the error is common and the text is long",
+        "the code E-4012 is listed here",
+        "the error is shown",
+        "nothing shared",
+    )
+    assert _found(store, "what is the error E-4012?")[0] == "1"
+    assert set(_found(store, "what is the error E-4012?")) == {"0", "1", "2"}
+    assert len(_found(store, "the error", k=1)) == 1
+    hit = store.keyword_search("4012", k=1)[0]
+    assert (hit.document, hit.metadata) == ("the code E-4012 is listed here", {"n": 1})
+
+
+def test_keyword_search_finds_whole_normalized_words(store: VectorStore) -> None:
+    _texts(store, "Café MENU", "سِيَاسَةُ الإجازات", "東京都の天気", "caféteria")
+    assert _found(store, "cafe") == ["0"]
+    assert _found(store, "menu café") == ["0"]
+    assert _found(store, "سياسه الاجازات") == ["1"]
+    assert _found(store, "天気") == ["2"]
+    assert _found(store, "teria") == []
+    assert _found(store, "?!") == []
+
+
+def test_keyword_search_uses_extra_keywords_and_filters(store: VectorStore) -> None:
+    _texts(store, "one", "two")
+    assert set(_found(store, "guide")) == {"0", "1"}
+    assert _found(store, "guide", where={"n": 1}) == ["1"]
+    with pytest.raises(ValueError):
+        _found(store, "guide", where={"n": None})  # type: ignore[dict-item]
+
+
+def test_keyword_search_follows_updates_and_deletes(store: VectorStore) -> None:
+    _texts(store, "old words")
+    _texts(store, "new words")
+    assert _found(store, "old") == []
+    store.delete(["0"])
+    assert _found(store, "new") == []
+
+
+def test_awkward_text_is_stored_unchanged(store: VectorStore) -> None:
+    text = "tab\t 'quote' %s {x} \\ \x1e separator 😀\n end "
+    _texts(store, text)
+    assert store.get()[0].document == text
+    assert store.keyword_search("separator", k=1)[0].document == text
+
+
+def test_many_records(store: VectorStore) -> None:
+    store.upsert([_record(str(i), (1.0, i / 2500), n=i) for i in range(2500)])
+    assert store.count() == len(store.ids()) == len(store.get()) == 2500
+    assert store.query([1.0, 0.0], k=3, where={"n": {"$gte": 2400}})[0].id == "2400"
+    assert len(store.query([1.0, 0.0], k=300)) == 300
+    store.delete(store.ids({"n": {"$lt": 2000}}))
+    assert store.count() == 500

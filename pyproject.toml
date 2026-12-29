@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "fifty-rag"
-version = "0.1.0"
+version = "0.2.0"
 description = "Plug-and-play RAG pipeline: load, chunk, embed, store, search and rerank documents, with citations."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -12,7 +12,7 @@ license = "MIT"
 license-files = ["LICENSE"]
 authors = [{name = "fifty.dev"}]
 maintainers = [{name = "fifty.dev"}]
-keywords = ["rag", "retrieval", "embeddings", "vector-search", "chromadb", "llm", "ai", "sdk"]
+keywords = ["rag", "retrieval", "embeddings", "vector-search", "hybrid-search", "chromadb", "pgvector", "qdrant", "llm", "ai", "sdk"]
 classifiers = [
     "Development Status :: 4 - Beta",
     "Intended Audience :: Developers",
@@ -40,7 +40,12 @@ Changelog = "https://github.com/fiftynotai/fifty-rag/blob/main/CHANGELOG.md"
 [project.optional-dependencies]
 # Oldest version that accepts None to remove a metadata key.
 chroma = ["chromadb>=1.1.0"]
+postgres = ["psycopg[binary,pool]>=3.2.0"]
+qdrant = ["qdrant-client>=1.12.0"]
+excel = ["openpyxl>=3.1.0"]
+ocr = ["pypdfium2>=4.30.0", "pillow>=10.0.0"]
 agent = ["fifty-agent-sdk>=1.1.0"]
+all = ["fifty-rag[chroma,postgres,qdrant,excel,ocr,agent]"]
 dev = [
     # ruff and mypy are pinned exactly because their output is the CI verdict.
     "mypy==2.3.0",
@@ -76,6 +81,11 @@ known-first-party = ["fifty_rag"]
 # CI runs mypy on every supported version.
 strict = true
 exclude = ["tests/", "build/", ".venv/"]
+
+[[tool.mypy.overrides]]
+# These ship no type information.
+module = ["openpyxl.*", "pypdfium2.*"]
+ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

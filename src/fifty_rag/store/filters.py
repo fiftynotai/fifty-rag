@@ -17,7 +17,7 @@ import operator
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any, Final
 
-from fifty_rag.ingest.models import Scalar
+from fifty_rag.ingest.models import UNSAFE_KEY_RE, Scalar
 
 Where = Mapping[str, Scalar | Sequence[Scalar] | Mapping[str, int | float]]
 
@@ -49,6 +49,8 @@ def parse_where(where: Where | None) -> list[Condition]:
     for key, value in (where or {}).items():
         if not isinstance(key, str) or not key or key.startswith("$"):
             raise ValueError(f"invalid filter key: {key!r}")
+        if UNSAFE_KEY_RE.search(key):
+            raise ValueError(f"filter key {key!r} has a character no metadata key can have")
         if isinstance(value, str | int | float):
             conditions.append((key, "$eq", value))
         elif isinstance(value, Mapping):

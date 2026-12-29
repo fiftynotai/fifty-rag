@@ -2,52 +2,75 @@
 
 from __future__ import annotations
 
+from collections.abc import Collection, Mapping
 from pathlib import Path
 from typing import Literal
 
 from fifty_rag.errors import EmptyDocumentError, IngestionError, ManifestError
-from fifty_rag.ingest.extract import SUFFIXES, extract_pages, format_of
+from fifty_rag.ingest.extract import SUFFIXES, Loader, extract
+from fifty_rag.ingest.formats import Extracted, html_to_markdown
 from fifty_rag.ingest.manifest import load_corpus_manifest
-from fifty_rag.ingest.models import DocumentMetadata, Ext, IngestedDocument, PageText
+from fifty_rag.ingest.models import DocumentMetadata, IngestedDocument, PageText
 from fifty_rag.ingest.normalize import normalize_text
+from fifty_rag.ingest.ocr import OCR
 
 
-def _assemble(raw_pages: list[PageText], meta: DocumentMetadata, ext: Ext) -> IngestedDocument:
-    pages = tuple(PageText(index=p.index, text=normalize_text(p.text)) for p in raw_pages)
+def _assemble(raw: Extracted, meta: DocumentMetadata, ext: str) -> IngestedDocument:
+    pages = tuple(PageText(index=i, text=normalize_text(t)) for i, t in enumerate(raw.pages))
     text = "\n".join(p.text for p in pages if p.text).strip()
     if not text:
         raise EmptyDocumentError(
-            f"document {meta.file or meta.doc_id!r} has no extractable text",
+            f"document {meta.file or meta.doc_id!r} has no extractable text (a scan needs an OCR engine)",
             context={"file": meta.file, "doc_id": meta.doc_id},
         )
-    return IngestedDocument(metadata=meta, ext=ext, text=text, pages=pages)
+    if meta.title is None and raw.title:
+        meta = meta.model_copy(update={"title": raw.title})
+    return IngestedDocument(metadata=meta, ext=ext, text=text, pages=pages, markdown=raw.markdown)
 
 
-def ingest_document(path: Path, meta: DocumentMetadata) -> IngestedDocument:
-    """Load one file.
+def ingest_document(
+    path: Path,
+    meta: DocumentMetadata,
+    *,
+    ocr: OCR | None = None,
+    loaders: Mapping[str, Loader] | None = None,
+) -> IngestedDocument:
+    """Load one file. The file's own title is used when ``meta`` has none.
+
+    Args:
+        path: The file.
+        meta: Its id and whatever else is known about it.
+        ocr: Reads images and PDF pages without text, e.g.
+            :class:`~fifty_rag.ingest.ocr.TesseractOCR`.
+        loaders: Your own readers by lowercase suffix, e.g. ``{".rtf": read_rtf}``.
 
     Raises:
         ExtractionError: If the file cannot be read or its type is unsupported.
         EmptyDocumentError: If the file holds no text.
     """
-    return _assemble(extract_pages(path), meta, format_of(path))
+    ext = path.suffix.lower().lstrip(".")
+    return _assemble(extract(path, ocr=ocr, loaders=loaders), meta, SUFFIXES.get(f".{ext}", ext))
 
 
 def ingest_text(
-    text: str, meta: DocumentMetadata, *, ext: Literal["txt", "md"] = "txt"
+    text: str, meta: DocumentMetadata, *, ext: Literal["txt", "md", "html"] = "txt"
 ) -> IngestedDocument:
-    """Wrap text you already have. Use ``ext="md"`` to detect Markdown headings.
+    """Wrap text you already have. Use ``ext="md"`` or ``"html"`` to detect its headings.
 
     Raises:
         EmptyDocumentError: If ``text`` is blank.
     """
-    return _assemble([PageText(index=0, text=text)], meta, ext)
+    title = None
+    if ext == "html":
+        text, title = html_to_markdown(text)
+    return _assemble(Extracted([text], markdown=ext != "txt", title=title), meta, ext)
 
 
-def find_documents(root: Path) -> list[Path]:
+def find_documents(root: Path, *, extra_suffixes: Collection[str] = ()) -> list[Path]:
     """List the supported files under ``root``, recursively, in a stable order.
 
-    Hidden files and folders are skipped, and so are Word's ``~$`` lock files.
+    ``extra_suffixes`` are lowercase, with their dot. Hidden files and folders are skipped,
+    and so are Office's ``~$`` lock files.
 
     Raises:
         IngestionError: If ``root`` is not a folder.
@@ -57,7 +80,7 @@ def find_documents(root: Path) -> list[Path]:
     return sorted(
         path
         for path in root.rglob("*")
-        if path.suffix.lower() in SUFFIXES
+        if (path.suffix.lower() in SUFFIXES or path.suffix.lower() in extra_suffixes)
         and not any(part.startswith((".", "~$")) for part in path.relative_to(root).parts)
         and path.is_file()
     )

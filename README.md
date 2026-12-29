@@ -3,17 +3,18 @@
 [![CI](https://github.com/fiftynotai/fifty-rag/actions/workflows/ci.yml/badge.svg)](https://github.com/fiftynotai/fifty-rag/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-fifty-rag is a plug-and-play rag pipeline for python. point it at a folder, ask a question, get back the passages that answer it, each with a citation. it handles loading, chunking, embedding, storage, search and reranking, and every one of those parts can be swapped.
+fifty-rag is a plug-and-play rag pipeline for python. point it at a folder, ask a question, get back the passages that answer it, each with a citation, or a written answer that cites them. it handles loading, chunking, embedding, storage, search, reranking and answering, and every one of those parts can be swapped.
 
 ## At a glance
 
-- reads pdf, docx, txt and markdown. no ocr: a scanned pdf is reported, not silently skipped.
+- reads pdf, word, powerpoint, excel, opendocument, epub, html, email, csv, json, markdown and text. scanned pdfs and images too, with ocr. any other type through a function of yours.
 - splits documents along their headings, so a citation names the section and the page.
-- embeds with gemini or any openai-compatible endpoint: openai, openrouter, vllm, ollama.
-- stores vectors in memory or in an embedded chromadb folder. no server.
-- indexing a document again replaces it, including the parts that are gone.
+- searches by meaning and by exact words together, so names, codes and error numbers are found.
+- stores vectors in memory, in a chromadb folder, in postgres (pgvector) or in qdrant.
+- embeds with gemini or any openai-compatible endpoint: openai, openrouter, vllm, ollama. busy servers are tried again.
+- indexing a folder again only embeds what changed.
 - filters on your own metadata, in any language.
-- optional llm reranking. if the reranker is down, search still answers.
+- scores your search against questions you know the answer to.
 - hands an agent built with [fifty-agent-sdk](https://github.com/fiftynotai/fifty-agent-sdk) a search tool in one line.
 
 ## Installation
@@ -24,8 +25,11 @@ pip install 'fifty-rag[chroma] @ git+https://github.com/fiftynotai/fifty-rag'
 
 Extras:
 
-- `chroma`: `ChromaStore`, for vectors that survive a restart.
+- `chroma`, `postgres`, `qdrant`: the stores that survive a restart.
+- `excel`: xlsx files.
+- `ocr`: scanned pdfs. the free [tesseract](https://tesseract-ocr.github.io) program is installed separately.
 - `agent`: `fifty_rag.agent.search_tool`, for `fifty-agent-sdk` agents.
+- `all`: all of the above.
 
 Without extras you get everything else, with `InMemoryStore`. Requires Python >=3.11.
 
@@ -44,21 +48,21 @@ for hit in rag.search("what is the refund window?", k=3).chunks:
     print(hit.text)
 ```
 
-`FakeEmbedder` only matches shared words. For real use, plug in an embedding model and a store on disk:
+`FakeEmbedder` only matches shared words. For real use, plug in an embedding model, a store on disk and, if you want written answers, a chat model:
 
 ```python
 import os
 
-from fifty_rag import ChromaStore, OpenAICompatibleEmbedder, RagPipeline
+from fifty_rag import ChromaStore, OpenAICompatibleChat, OpenAICompatibleEmbedder, RagPipeline
 
+openai = {"api_key": os.environ["OPENAI_API_KEY"], "base_url": "https://api.openai.com/v1"}
 rag = RagPipeline(
-    embedder=OpenAICompatibleEmbedder(
-        api_key=os.environ["OPENAI_API_KEY"],
-        base_url="https://api.openai.com/v1",
-        model="text-embedding-3-small",
-    ),
+    embedder=OpenAICompatibleEmbedder(**openai, model="text-embedding-3-small"),
     store=ChromaStore("./.rag", collection="my-docs"),
+    chat=OpenAICompatibleChat(**openai, model="your-chat-model"),
 )
+rag.index("docs/")
+print(rag.ask("what is the refund window?").text)
 ```
 
 `GeminiEmbedder(api_key=...)` works the same way. Keep one embedding model per collection: vectors from different models cannot be compared.
@@ -74,12 +78,50 @@ rag.index_text("Office opens at nine.", doc_id="hours")
 rag.delete("hours")
 ```
 
-- a document's id is its path inside the folder. index the folder again and changed documents are replaced.
-- files you remove from the folder stay in the index until you `delete` them.
+- a document's id is its path inside the folder. index the folder again and changed documents are replaced. unchanged ones are skipped, so it costs nothing to run often. `force=True` indexes them anyway.
+- files you remove from the folder stay in the index until you `delete` them or pass `remove_missing=True`. with that option, give every folder its own `prefix=`: it deletes whatever came from the same prefix and is not in this folder.
 - two folders with same-named files need a `prefix=` each, or one replaces the other.
 - `on_error="skip"` carries on past unreadable files and lists them in the result.
 
 To set an id, title or language per document, list them in a manifest and use `rag.index_documents(ingest_corpus("docs", "docs/manifest.json"))` with `pathlib.Path` arguments. The format is in [`manifest.py`](src/fifty_rag/ingest/manifest.py).
+
+### File types
+
+| Type | Files | Notes |
+| --- | --- | --- |
+| Documents | `.pdf` `.docx` `.odt` `.epub` `.md` `.txt` `.rst` | old `.doc` files are not read |
+| Slides | `.pptx` | one page per slide, with speaker notes |
+| Tables | `.xlsx` `.xlsm` `.csv` `.tsv` | first row is the header, every row keeps its column names |
+| Web and data | `.html` `.htm` `.xhtml` `.json` `.jsonl` | menus and scripts are left out |
+| Mail | `.eml` | without attachments |
+| Images | `.png` `.jpg` `.tiff` `.bmp` `.webp` | only with `ocr=` |
+
+```python
+from fifty_rag import TesseractOCR
+
+rag = RagPipeline(
+    embedder=embedder,
+    store=store,
+    ocr=TesseractOCR("ara+eng"),
+    loaders={".rtf": read_rtf},
+)
+```
+
+`ocr` runs on images and on pdf pages without text. any function from image bytes to text works, such as a cloud service. `loaders` adds a file type or replaces a built-in one: a function from a path to markdown.
+
+### Stores
+
+```python
+from fifty_rag import ChromaStore, InMemoryStore, PostgresStore, QdrantStore
+
+InMemoryStore()
+ChromaStore("./.rag", collection="docs")
+PostgresStore("postgresql://user:password@host/db", table="docs")
+QdrantStore("http://localhost:6333", collection="docs")
+QdrantStore(path="./.qdrant")
+```
+
+use memory for tests, chroma for one app on one machine, and postgres or qdrant when several servers share the data or it grows past a few hundred thousand chunks. they all pass the same tests, so switching is one line plus indexing again.
 
 ### Searching
 
@@ -87,15 +129,44 @@ To set an id, title or language per document, list them in a manifest and use `r
 rag.search("refunds", where={"team": "support"})
 rag.search("refunds", where={"team": ["support", "sales"], "year": {"$gte": 2024}})
 rag.search("refunds", lang="en", threshold=0.4)
+rag.search("error E-4012", mode="keyword")
+rag.search("refunds", context=1)
 ```
+
+`mode` is `"hybrid"` by default, which combines the other two: `"vector"` finds the same meaning, `"keyword"` the same words. Keyword search ignores case and accents but matches whole words only, so `refund` does not find `refunds` by keyword.
+
+`context=1` adds the chunk before and after each hit, in `hit.context`.
 
 All conditions must match. An invalid filter raises an error; it never falls back to matching everything.
 
-`score` is cosine similarity from 0 to 1. What counts as a good score depends on the embedding model, so measure before setting a `threshold`.
+`similarity` is the cosine similarity from 0 to 1, or `None` for a hit found by its words alone. `threshold` drops everything below it, and what counts as good depends on the embedding model, so measure first. `score` is what the hits were ordered by before reranking, and only compares hits of one search.
 
 `citation` holds `doc_id`, `file`, `title`, `source`, `lang`, `heading_path`, `page_numbers` (from 1) and your `metadata`. Formats without pages always report page 1.
 
 For a collection in Arabic and English, pass `lang_detector=detect_lang` and each question searches only its own language. Any function from text to a language code works.
+
+### Answering
+
+```python
+answer = rag.ask("what is the refund window?", where={"team": "support"})
+print(answer.text)
+for source in answer.sources:
+    print(source.number, source.chunk.citation.file, source.chunk.citation.page_numbers)
+```
+
+The model sees only the passages found and is told to cite them as `[1]`. `answer.answered` is false when it cited nothing, which includes "the documents do not answer this question". It answers one question at a time: for a conversation, give an agent the search tool below.
+
+### Measuring
+
+```python
+from fifty_rag import evaluate, load_eval_cases
+
+cases = load_eval_cases("questions.json")
+for mode in ("vector", "keyword", "hybrid"):
+    print(mode, evaluate(rag, cases, mode=mode))
+```
+
+`questions.json` is a list of `{"question": "...", "doc_ids": ["refunds.md"]}`. The report has the hit rate, recall, MRR (how high the right document ranks) and the `misses`. Twenty real questions are enough to tell whether another model, chunk size or reranker helps.
 
 ### Reranking
 
@@ -128,14 +199,18 @@ The model only picks the query. `where` is set by you and hidden from the model.
 
 `Embedder`, `VectorStore` and `RerankClient` are protocols: any class with the right methods fits, no base class needed. [`InMemoryStore`](src/fifty_rag/store/memory.py) is a short example of a store, and [`test_conformance.py`](tests/store/test_conformance.py) is the suite to run yours through.
 
-The pipeline is synchronous. In async code, call it with `asyncio.to_thread`.
+### Async
+
+`aindex`, `aindex_text`, `asearch`, `aask` and `adelete` are the async versions. They run in a thread, so they never block the event loop.
 
 ## Development
 
 ```
-pip install -e '.[dev,chroma,agent]'
+pip install -e '.[dev,all]'
 ruff check . && ruff format --check . && mypy src && pytest
 ```
+
+Tests that need a database server are skipped unless `FIFTY_RAG_TEST_POSTGRES_URL` or `FIFTY_RAG_TEST_QDRANT_URL` is set. CI runs them.
 
 ## License
 

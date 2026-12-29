@@ -63,7 +63,21 @@ class RetrievedChunk(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     text: str = Field(min_length=1, description="The chunk's text.")
-    score: float = Field(ge=0, le=1, description="Similarity in [0, 1]; higher is closer.")
+    score: float = Field(
+        ge=0,
+        le=1,
+        description="How well it ranked, in [0, 1]. The similarity in vector mode; otherwise "
+        "only comparable within one search.",
+    )
+    similarity: float | None = Field(
+        default=None,
+        ge=0,
+        le=1,
+        description="Cosine similarity to the query. None if only the keywords matched.",
+    )
+    context: str | None = Field(
+        default=None, description="The text with its neighbours, if you asked for context."
+    )
     citation: Citation = Field(description="Where the text came from.")
 
 

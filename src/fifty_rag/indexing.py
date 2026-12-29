@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Final
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from fifty_rag.chunk.models import Chunk
 from fifty_rag.embed.protocol import Embedder
 from fifty_rag.errors import EmbeddingBackendError
+from fifty_rag.ingest.models import Scalar
 from fifty_rag.store.models import EmbeddingRecord, build_record
 from fifty_rag.store.protocol import VectorStore
 
@@ -34,9 +35,19 @@ class IndexResult(BaseModel):
     documents: int = Field(default=0, ge=0, description="Documents stored.")
     chunks: int = Field(default=0, ge=0, description="Chunks stored.")
     removed: int = Field(default=0, ge=0, description="Outdated chunks deleted.")
+    unchanged: int = Field(default=0, ge=0, description="Documents already up to date.")
+    deleted: tuple[str, ...] = Field(
+        default=(), description="Ids of documents deleted because their file is gone."
+    )
     skipped: tuple[SkippedFile, ...] = Field(
         default=(), description="Files skipped with on_error='skip'."
     )
+
+
+def text_to_embed(chunk: Chunk) -> str:
+    """Return the chunk's text under its title and headings, which the text may rely on."""
+    header = chunk.context_header
+    return f"{header}\n\n{chunk.text}" if header else chunk.text
 
 
 def index_chunks(
@@ -45,6 +56,7 @@ def index_chunks(
     embedder: Embedder,
     store: VectorStore,
     batch_size: int = 100,
+    markers: Mapping[tuple[str, str | None], Mapping[str, Scalar]] | None = None,
 ) -> IndexResult:
     """Store chunks, replacing any earlier version of the same documents.
 
@@ -57,6 +69,8 @@ def index_chunks(
         embedder: Any embedder. Use the same model for every call on one store.
         store: Any vector store.
         batch_size: Most texts per embedding request.
+        markers: Reserved metadata to store per ``(doc_id, lang)``. Used by the pipeline to
+            recognize documents that have not changed.
 
     Raises:
         ValueError: If ``batch_size`` is not positive or two chunks share a position.
@@ -69,13 +83,16 @@ def index_chunks(
     records: list[EmbeddingRecord] = []
     for start in range(0, len(chunks), batch_size):
         batch = chunks[start : start + batch_size]
-        result = embedder.embed_documents([c.text for c in batch])
+        result = embedder.embed_documents([text_to_embed(c) for c in batch])
         if len(result.vectors) != len(batch):
             raise EmbeddingBackendError(
                 "Embedder returned a different number of vectors than texts",
                 context={"n_texts": len(batch), "n_vectors": len(result.vectors)},
             )
-        records.extend(build_record(c, v) for c, v in zip(batch, result.vectors, strict=True))
+        for chunk, vector in zip(batch, result.vectors, strict=True):
+            record = build_record(chunk, vector)
+            record.metadata.update((markers or {}).get((chunk.doc_id, chunk.lang), {}))
+            records.append(record)
 
     new_ids = {r.id for r in records}
     if len(new_ids) != len(records):
@@ -98,4 +115,4 @@ def index_chunks(
     return IndexResult(documents=len(documents), chunks=len(records), removed=len(stale))
 
 
-__all__ = ["IndexResult", "SkippedFile", "index_chunks"]
+__all__ = ["IndexResult", "SkippedFile", "index_chunks", "text_to_embed"]

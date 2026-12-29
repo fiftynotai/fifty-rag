@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, "feat/**"]
   pull_request:
     branches: [main]
 
@@ -12,6 +12,16 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_PASSWORD: test
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 5s --health-retries 10
+      qdrant:
+        image: qdrant/qdrant:v1.16.0
+        ports: ["6333:6333"]
     strategy:
       fail-fast: false
       matrix:
@@ -27,7 +37,10 @@ jobs:
       - name: Install (with all extras)
         run: |
           python -m pip install --upgrade pip
-          pip install -e ".[dev,chroma,agent]"
+          pip install -e ".[dev,all]"
+
+      - name: Install Tesseract
+        run: sudo apt-get update && sudo apt-get install -y tesseract-ocr
 
       - name: Ruff lint
         run: ruff check .
@@ -39,7 +52,10 @@ jobs:
         run: mypy src
 
       - name: Pytest
-        run: pytest
+        run: pytest -rs
+        env:
+          FIFTY_RAG_TEST_POSTGRES_URL: postgresql://postgres:test@localhost:5432/postgres
+          FIFTY_RAG_TEST_QDRANT_URL: http://localhost:6333
 
   package:
     # Installs the built wheel without any extra, the way a new project would.

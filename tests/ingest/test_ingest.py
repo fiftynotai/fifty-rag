@@ -157,7 +157,7 @@ def test_ingest_text() -> None:
 
 
 def test_find_documents_is_recursive_sorted_and_skips_hidden(tmp_path: Path) -> None:
-    for name in ("b.md", "a.TXT", "sub/c.markdown", ".git/d.md", ".e.txt", "f.csv", "~$g.docx"):
+    for name in ("b.md", "a.TXT", "sub/c.markdown", ".git/d.md", ".e.txt", "f.xyz", "~$g.docx"):
         (tmp_path / name).parent.mkdir(exist_ok=True)
         (tmp_path / name).write_text("x")
     found = [p.relative_to(tmp_path).as_posix() for p in find_documents(tmp_path)]

@@ -16,6 +16,7 @@ from typing import Any, Final
 
 import httpx
 
+from fifty_rag._http import post_json
 from fifty_rag.errors import RerankError
 from fifty_rag.rerank.prompt import DEFAULT_RERANK_SYSTEM_PROMPT, build_user_message
 
@@ -40,6 +41,7 @@ class OpenAICompatibleReranker:
             reranker appends ``/chat/completions``. Required.
         model: The chat model id.
         timeout: Per-request timeout in seconds.
+        max_retries: Extra tries when the server is busy or cannot be reached.
         http_client: Optional pre-built :class:`httpx.Client` (inject a
             ``MockTransport`` in tests). When omitted, the reranker owns its own.
         system_prompt: The rerank system instruction. Defaults to the built-in
@@ -53,12 +55,14 @@ class OpenAICompatibleReranker:
         base_url: str,
         model: str,
         timeout: float = 60.0,
+        max_retries: int = 1,
         http_client: httpx.Client | None = None,
         system_prompt: str = DEFAULT_RERANK_SYSTEM_PROMPT,
     ) -> None:
         self._api_key = api_key
         self._base_url = base_url.rstrip("/")
         self._model = model
+        self._max_retries = max_retries
         self._system_prompt = system_prompt
         if http_client is not None:
             self._client = http_client
@@ -117,7 +121,9 @@ class OpenAICompatibleReranker:
         """POST and return decoded JSON; wrap every failure into a :class:`RerankError`."""
         ctx: dict[str, Any] = {"backend": "openai", "model": self._model, "n_passages": n_passages}
         try:
-            response = self._client.post(url, json=body, headers=self._headers())
+            response = post_json(
+                self._client, url, body=body, headers=self._headers(), max_retries=self._max_retries
+            )
         except httpx.HTTPError as exc:
             _log.debug(
                 "rerank.transport_error wrapped=%s model=%s", type(exc).__name__, self._model

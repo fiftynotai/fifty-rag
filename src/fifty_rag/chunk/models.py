@@ -28,6 +28,12 @@ class Chunk(BaseModel):
     index: int = Field(ge=0, description="Zero-based position within the document.")
     metadata: dict[str, Scalar] = Field(default_factory=dict, description="Your own metadata.")
 
+    @property
+    def context_header(self) -> str:
+        """Title and headings, which say what the text is about when it does not itself."""
+        parts = [self.title or "", *self.heading_path]
+        return " > ".join(part for part in parts if part and not self.text.startswith(part))
+
     _check_metadata = field_validator("metadata")(check_custom_metadata)
 
 

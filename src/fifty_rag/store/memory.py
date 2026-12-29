@@ -8,7 +8,8 @@ from collections.abc import Sequence
 
 from fifty_rag.errors import VectorStoreError
 from fifty_rag.store.filters import Where, matches, parse_where
-from fifty_rag.store.models import EmbeddingRecord, StoreHit
+from fifty_rag.store.keywords import bm25
+from fifty_rag.store.models import EmbeddingRecord, StoredChunk, StoreHit
 
 
 def _cosine(a: Sequence[float], b: Sequence[float]) -> float:
@@ -23,6 +24,7 @@ class InMemoryStore:
 
     def __init__(self) -> None:
         self._records: dict[str, EmbeddingRecord] = {}
+        self._tokens: dict[str, list[str]] = {}
         self._dim: int | None = None
         self._lock = threading.Lock()
 
@@ -35,6 +37,7 @@ class InMemoryStore:
                 self._check_dim(len(record.embedding), dim)
             self._dim = dim
             self._records.update({r.id: r for r in records})
+            self._tokens.update({r.id: r.tokens for r in records})
         return len(records)
 
     def query(
@@ -59,6 +62,33 @@ class InMemoryStore:
         hits.sort(key=lambda h: -h.score)
         return hits[:k]
 
+    def keyword_search(self, query: str, *, k: int, where: Where | None = None) -> list[StoreHit]:
+        """Return up to ``k`` matching records that share a word with ``query``, best first."""
+        conditions = parse_where(where)
+        with self._lock:
+            found = [
+                (r, self._tokens[r.id])
+                for r in self._records.values()
+                if matches(r.metadata, conditions)
+            ]
+        scores = bm25(query, [tokens for _, tokens in found], total=len(found))
+        hits = [
+            StoreHit(id=r.id, document=r.document, metadata=r.metadata, score=score)
+            for (r, _), score in zip(found, scores, strict=True)
+            if score > 0
+        ]
+        hits.sort(key=lambda h: -h.score)
+        return hits[:k]
+
+    def get(self, where: Where | None = None, *, limit: int | None = None) -> list[StoredChunk]:
+        """Return the matching records."""
+        conditions = parse_where(where)
+        with self._lock:
+            found = [r for r in self._records.values() if matches(r.metadata, conditions)]
+        return [
+            StoredChunk(id=r.id, document=r.document, metadata=r.metadata) for r in found[:limit]
+        ]
+
     def ids(self, where: Where | None = None) -> list[str]:
         """Return the ids of all matching records."""
         conditions = parse_where(where)
@@ -70,6 +100,7 @@ class InMemoryStore:
         with self._lock:
             for record_id in ids:
                 self._records.pop(record_id, None)
+                self._tokens.pop(record_id, None)
 
     def count(self) -> int:
         """Return how many records are stored."""

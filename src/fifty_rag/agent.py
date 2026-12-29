@@ -9,6 +9,7 @@ import asyncio
 from typing import TYPE_CHECKING, Any
 
 from fifty_rag.pipeline import RagPipeline
+from fifty_rag.retrieve.retriever import SearchMode
 from fifty_rag.store.filters import Where
 
 if TYPE_CHECKING:
@@ -28,6 +29,8 @@ def search_tool(
     k: int = 5,
     where: Where | None = None,
     threshold: float | None = None,
+    mode: SearchMode = "hybrid",
+    context: int = 0,
 ) -> Tool:
     """Build a tool that lets an agent search ``rag``. Register it like any other tool.
 
@@ -47,11 +50,13 @@ def search_tool(
     @tool(name=name, description=description)
     async def search(query: str) -> dict[str, Any]:
         # The pipeline is synchronous; a thread keeps the agent's event loop free.
-        result = await asyncio.to_thread(rag.search, query, k=k, where=where, threshold=threshold)
+        result = await asyncio.to_thread(
+            rag.search, query, k=k, where=where, threshold=threshold, mode=mode, context=context
+        )
         return {
             "results": [
                 {
-                    "text": hit.text,
+                    "text": hit.context or hit.text,
                     "document": hit.citation.title or hit.citation.file or hit.citation.doc_id,
                     "source": hit.citation.source,
                     "section": " > ".join(hit.citation.heading_path) or None,

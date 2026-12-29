@@ -116,7 +116,7 @@ def test_k(retriever: Retriever) -> None:
 
 
 def test_threshold_drops_weak_hits(retriever: Retriever) -> None:
-    result = retriever.retrieve(EN_TEXT, threshold=0.99)
+    result = retriever.retrieve(EN_TEXT, threshold=0.7)
     assert [c.text for c in result.chunks] == [EN_TEXT]
 
 
@@ -203,7 +203,7 @@ def _search(
     retriever = Retriever(
         store=store, embedder=FakeEmbedder(), reranker=reranker, rerank_top_n=top_n
     )
-    chunks = retriever.retrieve("query", k=k).chunks
+    chunks = retriever.retrieve("query", k=k, mode="vector").chunks
     assert all(c.score == 0.75 for c in chunks)  # reranking never changes scores
     return [c.citation.doc_id for c in chunks]
 

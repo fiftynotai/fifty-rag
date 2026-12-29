@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from importlib.metadata import PackageNotFoundError, version
 
+from fifty_rag.answer import Answer, Source
+from fifty_rag.chat import ChatModel, OpenAICompatibleChat
 from fifty_rag.chunk import Chunk, ChunkConfig, chunk_document
 from fifty_rag.embed import (
     Embedder,
@@ -18,9 +20,11 @@ from fifty_rag.embed import (
     build_embedder,
 )
 from fifty_rag.errors import (
+    ChatError,
     EmbeddingBackendError,
     EmbeddingError,
     EmptyDocumentError,
+    EvaluationError,
     ExtractionError,
     IngestionError,
     ManifestError,
@@ -28,6 +32,7 @@ from fifty_rag.errors import (
     RerankError,
     VectorStoreError,
 )
+from fifty_rag.evaluate import EvalCase, EvalReport, evaluate, load_eval_cases
 from fifty_rag.indexing import IndexResult, SkippedFile, index_chunks
 from fifty_rag.ingest import (
     DocumentMetadata,
@@ -36,6 +41,7 @@ from fifty_rag.ingest import (
     ingest_document,
     ingest_text,
 )
+from fifty_rag.ingest.ocr import TesseractOCR
 from fifty_rag.pipeline import RagPipeline
 from fifty_rag.rerank import (
     FakeReranker,
@@ -54,6 +60,8 @@ from fifty_rag.retrieve import (
 from fifty_rag.store import (
     ChromaStore,
     InMemoryStore,
+    PostgresStore,
+    QdrantStore,
     VectorStore,
     inspect_chroma_store,
 )
@@ -64,6 +72,9 @@ except PackageNotFoundError:  # running from a source tree that is not installed
     __version__ = "0.0.0"
 
 __all__ = [
+    "Answer",
+    "ChatError",
+    "ChatModel",
     "ChromaStore",
     "Chunk",
     "ChunkConfig",
@@ -74,6 +85,9 @@ __all__ = [
     "EmbeddingBackendError",
     "EmbeddingError",
     "EmptyDocumentError",
+    "EvalCase",
+    "EvalReport",
+    "EvaluationError",
     "ExtractionError",
     "FakeEmbedder",
     "FakeReranker",
@@ -83,8 +97,11 @@ __all__ = [
     "IngestedDocument",
     "IngestionError",
     "ManifestError",
+    "OpenAICompatibleChat",
     "OpenAICompatibleEmbedder",
     "OpenAICompatibleReranker",
+    "PostgresStore",
+    "QdrantStore",
     "RagError",
     "RagPipeline",
     "RerankClient",
@@ -94,6 +111,8 @@ __all__ = [
     "RetrievedChunk",
     "Retriever",
     "SkippedFile",
+    "Source",
+    "TesseractOCR",
     "VectorStore",
     "VectorStoreError",
     "__version__",
@@ -101,9 +120,11 @@ __all__ = [
     "build_reranker",
     "chunk_document",
     "detect_lang",
+    "evaluate",
     "index_chunks",
     "ingest_corpus",
     "ingest_document",
     "ingest_text",
     "inspect_chroma_store",
+    "load_eval_cases",
 ]

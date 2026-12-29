@@ -11,13 +11,13 @@ from fifty_rag.ingest.models import IngestedDocument
 def chunk_document(document: IngestedDocument, config: ChunkConfig | None = None) -> list[Chunk]:
     """Split a document into citable chunks, in document order.
 
-    Markdown is split at ``#`` headings. Other formats are split at numbered or labelled
-    section lines (see :mod:`fifty_rag.chunk.structure`). Pages are never merged, so each
+    Formats that mark their headings are split at them. PDF, plain text and unstyled DOCX
+    files are split at numbered or labelled section lines (see :mod:`fifty_rag.chunk.structure`). Pages are never merged, so each
     chunk cites one exact page.
     """
     cfg = config if config is not None else ChunkConfig()
     meta = document.metadata
-    detect = detect_markdown_segments if document.ext == "md" else detect_segments
+    detect = detect_markdown_segments if document.markdown else detect_segments
     chunks: list[Chunk] = []
 
     for page in document.pages:
