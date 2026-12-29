@@ -1,0 +1,27 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+
+# Virtual environments
+.venv*/
+
+# Caches and coverage
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Local vector stores and secrets
+.rag/
+.env
+.env.*
+
+# OS / editor / agent state
+.DS_Store
+.idea/
+.vscode/
+.claude/

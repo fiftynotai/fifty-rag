@@ -1,0 +1,28 @@
+version: 2
+
+updates:
+  - package-ecosystem: "pip"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    open-pull-requests-limit: 3
+    commit-message:
+      prefix: "chore"
+    groups:
+      dev-tooling:
+        patterns: ["ruff", "mypy", "pytest*"]
+
+  # upload-artifact and download-artifact run only in release.yml, so CI does not test a
+  # bump to them. Run that workflow by hand on the branch before merging one.
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    open-pull-requests-limit: 3
+    commit-message:
+      prefix: "chore"
+    groups:
+      actions:
+        patterns: ["*"]
