@@ -7,28 +7,9 @@ as :func:`fifty_rag.agent.search_tool` does.
 from __future__ import annotations
 
 from collections.abc import Sequence
-from enum import StrEnum
 from typing import Protocol, runtime_checkable
 
 from fifty_rag.embed.models import EmbeddingResult
-
-
-class TaskType(StrEnum):
-    """Gemini embedding task type — optimizes vectors for their downstream use.
-
-    ``RETRIEVAL_DOCUMENT`` is used when embedding the corpus chunks that will be
-    stored and searched; ``RETRIEVAL_QUERY`` when embedding a user query at
-    retrieval time. The Gemini API uses these to produce asymmetric
-    embeddings that align queries with documents. Backends without a native task
-    concept (the OpenAI-compatible endpoint) ignore the value but still receive
-    it, so the protocol stays uniform.
-
-    A :class:`~enum.StrEnum` so each member IS its API string directly
-    (``TaskType.RETRIEVAL_DOCUMENT == "RETRIEVAL_DOCUMENT"``).
-    """
-
-    RETRIEVAL_DOCUMENT = "RETRIEVAL_DOCUMENT"
-    RETRIEVAL_QUERY = "RETRIEVAL_QUERY"
 
 
 @runtime_checkable
@@ -38,11 +19,9 @@ class Embedder(Protocol):
     Two methods, both batched at the HTTP-payload level (one request carries N
     texts), both returning a structured :class:`EmbeddingResult`:
 
-    * :meth:`embed_documents` — embed corpus chunk texts
-      (``task_type=RETRIEVAL_DOCUMENT``). The returned result has one vector per
+    * :meth:`embed_documents` — embed corpus chunk texts. The returned result has one vector per
       input text, in input order.
-    * :meth:`embed_query` — embed a single query string
-      (``task_type=RETRIEVAL_QUERY``). Returns a one-vector result.
+    * :meth:`embed_query` — embed a single query string. Returns a one-vector result.
 
     Error contract:
         Implementations MUST raise
@@ -54,7 +33,7 @@ class Embedder(Protocol):
     """
 
     def embed_documents(self, texts: Sequence[str]) -> EmbeddingResult:
-        """Embed a batch of document texts (RETRIEVAL_DOCUMENT).
+        """Embed a batch of document texts.
 
         Args:
             texts: The chunk texts to embed, in order. An empty sequence yields
@@ -69,7 +48,7 @@ class Embedder(Protocol):
         ...
 
     def embed_query(self, text: str) -> EmbeddingResult:
-        """Embed a single query string (RETRIEVAL_QUERY).
+        """Embed a single query string.
 
         Args:
             text: The query text.
@@ -83,7 +62,4 @@ class Embedder(Protocol):
         ...
 
 
-__all__ = [
-    "Embedder",
-    "TaskType",
-]
+__all__ = ["Embedder"]

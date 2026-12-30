@@ -15,12 +15,11 @@ import pytest
 from PIL import Image, ImageDraw, ImageFont, features
 
 from fifty_rag import (
+    ApiOCR,
     DocumentMetadata,
     ExtractionError,
     FakeEmbedder,
-    GeminiOCR,
     InMemoryStore,
-    OpenAICompatibleOCR,
     RagPipeline,
     TesseractOCR,
     chunk_document,
@@ -194,10 +193,14 @@ class _Model:
         choice = {"message": {"content": self.replies.pop(0)}, "finish_reason": self.reason}
         return httpx.Response(self.status, json={"choices": [choice]})
 
-    def ocr(self, kind: type[OpenAICompatibleOCR] = OpenAICompatibleOCR) -> OpenAICompatibleOCR:
-        client = httpx.Client(transport=httpx.MockTransport(self))
-        where = {} if kind is GeminiOCR else {"base_url": "http://test/v1"}
-        return kind(api_key="sk-hidden", model="m", max_retries=0, http_client=client, **where)
+    def ocr(self) -> ApiOCR:
+        return ApiOCR(
+            base_url="http://test/v1",
+            api_key="sk-hidden",
+            model="m",
+            max_retries=0,
+            http_client=httpx.Client(transport=httpx.MockTransport(self)),
+        )
 
 
 def test_only_scanned_pages_are_sent(tmp_path: Path) -> None:
@@ -213,15 +216,20 @@ def test_headings_the_model_finds_are_used(tmp_path: Path) -> None:
     assert chunk_document(doc)[0].heading_path == ("Refunds",)
 
 
-def test_gemini_uses_its_own_address() -> None:
+def test_pages_go_to_the_given_address() -> None:
     model = _Model("text")
-    ocr = model.ocr(GeminiOCR)
+    ocr = model.ocr()
     assert ocr(_bytes(_scan([]))) == "text"
-    assert model.urls == [
-        "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
-    ]
-    assert repr(ocr).startswith("GeminiOCR(model='m'")
-    assert "sk-hidden" not in repr(ocr)
+    assert model.urls == ["http://test/v1/chat/completions"]
+    assert repr(ocr) == "ApiOCR(base_url='http://test/v1', model='m')"
+
+
+def test_a_page_nothing_was_read_on_is_logged(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    doc = _load(_mixed_pdf(tmp_path / "mixed.pdf"), ocr=lambda image: " ")
+    assert doc.pages[0].text == "Typed page."
+    assert "mixed.pdf: no text was found on scanned pages [2]" in caplog.text
 
 
 @pytest.mark.parametrize(

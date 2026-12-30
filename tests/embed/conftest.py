@@ -22,16 +22,6 @@ def make_mock_client(handler: Callable[[httpx.Request], httpx.Response]) -> http
     return httpx.Client(transport=httpx.MockTransport(handler))
 
 
-def gemini_batch_response(dim: int, n: int) -> dict[str, Any]:
-    """Build a well-formed ``batchEmbedContents`` response body for ``n`` inputs."""
-    return {"embeddings": [{"values": [float(j) / 10.0 for j in range(dim)]} for _ in range(n)]}
-
-
-def gemini_single_response(dim: int) -> dict[str, Any]:
-    """Build a well-formed ``embedContent`` (single) response body."""
-    return {"embedding": {"values": [float(j) / 10.0 for j in range(dim)]}}
-
-
 def openai_response(dim: int, n: int, *, with_index: bool = True) -> dict[str, Any]:
     """Build a well-formed OpenAI ``/embeddings`` response body for ``n`` inputs."""
     data: list[dict[str, Any]] = []

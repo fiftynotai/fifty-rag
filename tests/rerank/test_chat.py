@@ -1,4 +1,4 @@
-"""``OpenAICompatibleReranker``: request shape, parsing and errors."""
+"""``ChatReranker``: request shape, parsing and errors."""
 
 from __future__ import annotations
 
@@ -8,8 +8,9 @@ from typing import Any
 import httpx
 import pytest
 
+from fifty_rag.chat import ApiChat
 from fifty_rag.errors import RerankError
-from fifty_rag.rerank.openai_compat import OpenAICompatibleReranker
+from fifty_rag.rerank import ChatReranker
 from fifty_rag.rerank.prompt import DEFAULT_RERANK_SYSTEM_PROMPT
 from tests.rerank.conftest import FAKE_API_KEY, chat_completion_response, make_mock_client
 
@@ -19,16 +20,15 @@ MODEL = "test/rerank-model"
 _PASSAGES = ["first passage", "second passage", "third passage"]
 
 
-def _make(handler: Any, *, system_prompt: str | None = None) -> OpenAICompatibleReranker:
-    kwargs: dict[str, Any] = {
-        "api_key": FAKE_API_KEY,
-        "base_url": BASE_URL,
-        "model": MODEL,
-        "http_client": make_mock_client(handler),
-    }
-    if system_prompt is not None:
-        kwargs["system_prompt"] = system_prompt
-    return OpenAICompatibleReranker(**kwargs)
+def _make(handler: Any, **options: Any) -> ChatReranker:
+    chat = ApiChat(
+        base_url=BASE_URL,
+        api_key=FAKE_API_KEY,
+        model=MODEL,
+        max_retries=0,
+        http_client=make_mock_client(handler),
+    )
+    return ChatReranker(chat, **options)
 
 
 # --- request shape ---

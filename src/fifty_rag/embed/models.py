@@ -1,18 +1,8 @@
-"""Models for embedding: results and backend configuration."""
+"""What an embedding call returns."""
 
 from __future__ import annotations
 
-from typing import Literal
-
-from pydantic import BaseModel, ConfigDict, Field, SecretStr
-
-Backend = Literal["gemini", "openai"]
-"""Which embedder :func:`~fifty_rag.embed.build_embedder` builds."""
-
-QWEN3_QUERY_INSTRUCTION = (
-    "Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery:"
-)
-"""Query prefix recommended for Qwen3-Embedding models. Pass it as ``query_instruction``."""
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class EmbeddingResult(BaseModel):
@@ -52,33 +42,4 @@ class EmbeddingResult(BaseModel):
                 raise ValueError(f"vector {i} has length {len(vec)} but dim is {self.dim}")
 
 
-class EmbedderConfig(BaseModel):
-    """Settings for :func:`~fifty_rag.embed.build_embedder`.
-
-    The library never reads environment variables: pass the key in. It is a
-    :class:`~pydantic.SecretStr`, so it is hidden in ``repr`` and logs.
-    """
-
-    model_config = ConfigDict(extra="forbid")
-
-    backend: Backend = Field(default="gemini", description="Which embedding backend to build.")
-    api_key: SecretStr = Field(description="Provider API key (redacted in repr/logs).")
-    base_url: str | None = Field(
-        default=None,
-        description="Backend base URL; None = Gemini public default. Required for the OpenAI backend.",
-    )
-    model: str = Field(
-        default="gemini-embedding-2",
-        description="Embedding model id (Gemini default; the local model id for the OpenAI backend).",
-    )
-    query_instruction: str | None = Field(
-        default=None,
-        description=(
-            "Text put before queries (never documents) by the 'openai' backend, for models that "
-            "expect one, e.g. QWEN3_QUERY_INSTRUCTION. Ignored by the Gemini backend."
-        ),
-    )
-    timeout: float = Field(default=60.0, gt=0, description="Per-request HTTP timeout (seconds).")
-
-
-__all__ = ["QWEN3_QUERY_INSTRUCTION", "Backend", "EmbedderConfig", "EmbeddingResult"]
+__all__ = ["EmbeddingResult"]

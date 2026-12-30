@@ -22,7 +22,7 @@ DEFAULT_RERANK_SYSTEM_PROMPT = (
     "best-first order, e.g. [2, 0, 1]. Include every passage index exactly once. "
     "Output no prose, no explanation and no code fences, just the JSON array."
 )
-"""The default system prompt. Replace it with ``RerankerConfig(prompt_override=...)``."""
+"""The default system prompt. Replace it with ``ChatReranker(chat, system_prompt=...)``."""
 
 
 def build_user_message(query: str, passages: Sequence[str]) -> str:

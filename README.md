@@ -11,7 +11,7 @@ fifty-rag is a plug-and-play rag pipeline for python. point it at a folder, ask 
 - splits documents along their headings, so a citation names the section and the page. five other ways to split are built in, and yours can be a plain function.
 - searches by meaning and by exact words together, so names, codes and error numbers are found.
 - stores vectors in memory, in a chromadb folder, in postgres (pgvector) or in qdrant.
-- embeds with gemini or any openai-compatible endpoint: openai, openrouter, vllm, ollama. busy servers are tried again.
+- works with the models of any provider, or your own server, through an openai-style address. embedding, reranking, answers and scan reading each have their own settings. busy servers are tried again.
 - indexing a folder again only embeds what changed.
 - filters on your own metadata, in any language.
 - scores your search against questions you know the answer to.
@@ -52,21 +52,45 @@ for hit in rag.search("what is the refund window?", k=3).chunks:
 ```python
 import os
 
-from fifty_rag import ChromaStore, OpenAICompatibleChat, OpenAICompatibleEmbedder, RagPipeline
+from fifty_rag import ApiChat, ApiEmbedder, ChromaStore, RagPipeline
 
-openai = {"api_key": os.environ["OPENAI_API_KEY"], "base_url": "https://api.openai.com/v1"}
 rag = RagPipeline(
-    embedder=OpenAICompatibleEmbedder(**openai, model="text-embedding-3-small"),
+    embedder=ApiEmbedder(
+        base_url="https://openrouter.ai/api/v1",
+        api_key=os.environ["EMBEDDING_API_KEY"],
+        model="openai/text-embedding-3-small",
+    ),
     store=ChromaStore("./.rag", collection="my-docs"),
-    chat=OpenAICompatibleChat(**openai, model="your-chat-model"),
+    chat=ApiChat(
+        base_url="http://localhost:11434/v1",  # another provider, here a local server
+        api_key="none",
+        model="your-chat-model",
+    ),
 )
 rag.index("docs/")
 print(rag.ask("what is the refund window?").text)
 ```
 
-`GeminiEmbedder(api_key=...)` works the same way. Keep one embedding model per collection: vectors from different models cannot be compared.
+See [models](#models) for the settings. Keep one embedding model per collection: vectors from different models cannot be compared.
 
 ## Core concepts
+
+### Models
+
+Every model has its own `base_url`, `api_key` and `model`, so each can come from another provider. All three are required, nothing is assumed, and a missing one is named in the error.
+
+| Class | Used for | Calls |
+| --- | --- | --- |
+| `ApiEmbedder` | embedding | `{base_url}/embeddings` |
+| `ApiReranker` | [reranking](#reranking), optional | `{base_url}/rerank` |
+| `ApiChat` | [written answers](#answering), optional | `{base_url}/chat/completions` |
+| `ApiOCR` | [reading scans](#scans), optional | `{base_url}/chat/completions` |
+
+- `base_url` is the provider's address without the last part, usually ending in `/v1`.
+- a server that needs no key still wants some text, such as `"none"`.
+- `options` adds fields to every request: `ApiEmbedder(..., options={"dimensions": 512})`.
+- some embedding models want a text before questions and documents. it is on their model page: `ApiEmbedder(..., query_prefix="query: ", document_prefix="passage: ")`.
+- a provider with another format needs a [class of your own](#bring-your-own-parts), about ten lines.
 
 ### Indexing
 
@@ -110,18 +134,17 @@ brew install tesseract tesseract-lang       # macOS
 apt install tesseract-ocr tesseract-ocr-ara # Debian, Ubuntu: one package per language
 ```
 
-It detects the writing system of each page, such as Arabic or Latin. If the language data or tesseract itself is missing, the error says what to install. One exception: a pdf with only some scanned pages is indexed without them, with a logged warning, when tesseract is missing.
+It detects the writing system of each page, such as Arabic or Latin. If the language data or tesseract itself is missing, the error says what to install. A pdf with only some scanned pages is indexed without those that cannot be read, with a logged warning: when tesseract is missing, or a page is too faint or blurred for it. An ai model reads far worse scans.
 
 An ai model can read scans instead. **It sends every scanned page to that provider**, one billed request per page, and only happens if you ask for it:
 
 ```python
-from fifty_rag import GeminiOCR, OpenAICompatibleOCR, TesseractOCR
+from fifty_rag import ApiOCR, TesseractOCR
 
-GeminiOCR(api_key="...", model="your-gemini-model")
-OpenAICompatibleOCR(api_key="...", base_url="https://api.openai.com/v1", model="your-vision-model")
+reader = ApiOCR(base_url="https://...", api_key="...", model="your-vision-model")
+rag = RagPipeline(embedder=embedder, store=store, ocr=reader)
+
 TesseractOCR("deu+fra")  # tesseract with languages you choose
-
-rag = RagPipeline(embedder=embedder, store=store, ocr=GeminiOCR(api_key="...", model="..."))
 ```
 
 - the model must accept images. a local one behind ollama or vllm keeps pages on your machine too.
@@ -160,7 +183,7 @@ rag = RagPipeline(
 
 - all take a `ChunkConfig`. sizes are in characters; pass `size_fn` to count something else, such as tokens.
 - `SmallToBigChunker(PageChunker())` gives back pages instead of sections. each section or page is returned once, and stored with every small piece, so the store gets several times larger.
-- `SemanticChunker(embedder)` embeds long text one extra time to find where the topic changes, about four times the embedding tokens in total. the other chunkers cost nothing extra.
+- `SemanticChunker(embedder)` embeds long text one extra time to find where the topic changes, about three times the embedding tokens in total. the other chunkers cost nothing extra.
 - after changing a chunker, index again. only the files it affects are embedded again.
 
 Your own chunker is a function from a document to its parts:
@@ -257,19 +280,15 @@ for mode in ("vector", "keyword", "hybrid"):
 ### Reranking
 
 ```python
-from pydantic import SecretStr
+from fifty_rag import ApiChat, ApiReranker, ChatReranker
 
-from fifty_rag import RerankerConfig, build_reranker
-
-reranker = build_reranker(
-    RerankerConfig(
-        api_key=SecretStr("..."), base_url="https://openrouter.ai/api/v1", model="your-chat-model"
-    )
-)
+reranker = ApiReranker(base_url="https://...", api_key="...", model="your-rerank-model")
 rag = RagPipeline(embedder=embedder, store=store, reranker=reranker)
 ```
 
-The best 20 hits go to the chat model, which reorders them before the top `k` are returned. Change the 20 with `rerank_top_n`.
+The best 20 hits go to the rerank model, which reorders them before the top `k` are returned. Change the 20 with `rerank_top_n`. If the call fails, the search still answers in the original order.
+
+`ApiReranker` speaks the `/rerank` format that cohere, jina, voyage, openrouter and vllm share. If your provider only has chat models, let one do it: `ChatReranker(ApiChat(...))`.
 
 ### Use it in an agent
 

@@ -186,6 +186,14 @@ def extract(
             images = render_pdf_pages(path, blank, dpi=getattr(ocr, "dpi", 300))
             for i, image in zip(blank, images, strict=True):
                 pages[i] = ocr(image)
+            unread = [i + 1 for i in blank if not pages[i].strip()]
+            if unread:
+                _log.warning(
+                    "%s: no text was found on scanned pages %s. They are blank, or too poor for "
+                    "this reader.",
+                    path.name,
+                    unread,
+                )
             return Extracted(pages, markdown=all_scanned and getattr(ocr, "markdown", False))
         if ext == "docx":
             text = extract_docx_text(path)

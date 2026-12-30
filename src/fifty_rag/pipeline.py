@@ -55,8 +55,7 @@ class RagPipeline:
         chat: Writes the answers of :meth:`ask`.
         ocr: Reads PDF pages without text, and images. The default is
             :class:`~fifty_rag.TesseractOCR`, which works on your own machine. Pages are sent
-            to an AI model only if you pass :class:`~fifty_rag.GeminiOCR` or
-            :class:`~fifty_rag.OpenAICompatibleOCR`. ``None`` turns it off. Images inside a
+            to an AI model only if you pass :class:`~fifty_rag.ApiOCR`. ``None`` turns it off. Images inside a
             folder are read only if you pass an engine, since most are not documents.
         loaders: Your own readers for more file types, or instead of a built-in one:
             ``{".rtf": read_rtf}``, where ``read_rtf`` takes a path and returns Markdown.

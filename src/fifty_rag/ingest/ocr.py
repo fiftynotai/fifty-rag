@@ -1,8 +1,8 @@
 """Text recognition for scanned PDFs and images.
 
 Scans are read by :class:`TesseractOCR` on your own machine unless you choose otherwise.
-:class:`OpenAICompatibleOCR` and :class:`GeminiOCR` send the pages to an AI model, and are only
-used when you pass one. Any other function from image bytes to text works too.
+:class:`ApiOCR` sends the pages to an AI model, and is only used when you pass one. Any other
+function from image bytes to text works too.
 """
 
 from __future__ import annotations
@@ -19,7 +19,8 @@ from typing import Any, Final
 
 import httpx
 
-from fifty_rag.chat import OpenAICompatibleChat
+from fifty_rag._http import ApiClient
+from fifty_rag.chat import read_reply
 from fifty_rag.errors import ChatError, ExtractionError
 
 OCR = Callable[[bytes], str]
@@ -164,21 +165,25 @@ the cells.
 - Reply with the text only. If there is none, reply exactly: {_NO_TEXT}"""
 
 
-class OpenAICompatibleOCR:
+class ApiOCR:
     """OCR by an AI model that can see images, over any OpenAI-style chat endpoint.
 
     **Every scanned page is sent to that provider**, and billed as one request. Use
-    :class:`TesseractOCR`, the default, for documents that must stay on your machine.
+    :class:`TesseractOCR`, the default, for documents that must stay on your machine. The key
+    never appears in ``repr``, logs or errors.
 
     Args:
-        api_key: Raw API key. Never appears in ``repr``, logs or errors.
-        base_url: Endpoint base, e.g. ``"https://api.openai.com/v1"``.
-        model: Id of a model that accepts images.
+        base_url: The provider's address, up to and without ``/chat/completions``.
+        api_key: Your key there. A local server that needs none takes any text.
+        model: The id of a model that accepts images.
         prompt: Instructions to the model.
         timeout: Seconds allowed per page.
         max_retries: Extra tries when the server is busy or cannot be reached.
         options: Extra request fields, e.g. ``{"temperature": 0}``.
         http_client: Your own ``httpx.Client``, if you need one.
+
+    Raises:
+        ValueError: If ``base_url``, ``api_key`` or ``model`` is missing.
     """
 
     dpi = 200  # models shrink larger pages, which only makes the upload bigger
@@ -187,8 +192,8 @@ class OpenAICompatibleOCR:
     def __init__(
         self,
         *,
-        api_key: str,
         base_url: str,
+        api_key: str,
         model: str,
         prompt: str = OCR_PROMPT,
         timeout: float = 180.0,
@@ -196,11 +201,11 @@ class OpenAICompatibleOCR:
         options: dict[str, Any] | None = None,
         http_client: httpx.Client | None = None,
     ) -> None:
-        self._name = f"{type(self).__name__}(model={model!r}, base_url={base_url!r})"
         self._prompt = prompt
-        self._chat = OpenAICompatibleChat(
-            api_key=api_key,
+        self._api = ApiClient(
+            "ApiOCR",
             base_url=base_url,
+            api_key=api_key,
             model=model,
             timeout=timeout,
             max_retries=max_retries,
@@ -209,7 +214,8 @@ class OpenAICompatibleOCR:
         )
 
     def __repr__(self) -> str:
-        return self._name
+        prompt = "" if self._prompt == OCR_PROMPT else f", prompt={self._prompt!r}"
+        return f"ApiOCR({self._api!r}{prompt})"
 
     def __call__(self, image: bytes) -> str:
         """Return the text in ``image``, with ``#`` headings.
@@ -228,7 +234,7 @@ class OpenAICompatibleOCR:
             {"type": "image_url", "image_url": {"url": url, "detail": "high"}},
         ]
         try:
-            text, reason = self._chat.send([{"role": "user", "content": content}])
+            text, reason = read_reply(self._api, [{"role": "user", "content": content}])
         except ChatError as exc:
             raise ExtractionError(f"the AI reader failed: {exc}", context=exc.context) from exc
         if reason not in (None, "stop"):
@@ -238,24 +244,6 @@ class OpenAICompatibleOCR:
         fenced = re.fullmatch(r"```\w*\n(.*?)\n?```", text, re.DOTALL)
         text = fenced[1] if fenced else text
         return "" if text.strip().strip(".") == _NO_TEXT else text
-
-
-class GeminiOCR(OpenAICompatibleOCR):
-    """OCR by a Gemini model, with the same key as :class:`~fifty_rag.GeminiEmbedder`.
-
-    **Every scanned page is sent to Google.** Takes the arguments of
-    :class:`OpenAICompatibleOCR`, without ``base_url``.
-    """
-
-    def __init__(
-        self,
-        *,
-        api_key: str,
-        model: str,
-        base_url: str = "https://generativelanguage.googleapis.com/v1beta/openai",
-        **options: Any,
-    ) -> None:
-        super().__init__(api_key=api_key, base_url=base_url, model=model, **options)
 
 
 def _as_web_images(image: bytes) -> Iterator[tuple[str, bytes]]:
@@ -298,8 +286,7 @@ __all__ = [
     "DEFAULT_OCR",
     "OCR",
     "OCR_PROMPT",
-    "GeminiOCR",
-    "OpenAICompatibleOCR",
+    "ApiOCR",
     "TesseractOCR",
     "render_pdf_pages",
 ]

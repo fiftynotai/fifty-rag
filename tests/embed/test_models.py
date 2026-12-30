@@ -1,16 +1,11 @@
-"""Embedding models: invariants, frozenness, key redaction."""
+"""``EmbeddingResult``: invariants and frozenness."""
 
 from __future__ import annotations
 
 import pytest
-from pydantic import SecretStr, ValidationError
+from pydantic import ValidationError
 
-from fifty_rag.embed.models import (
-    QWEN3_QUERY_INSTRUCTION,
-    EmbedderConfig,
-    EmbeddingResult,
-)
-from tests.embed.conftest import FAKE_API_KEY
+from fifty_rag.embed.models import EmbeddingResult
 
 # --- EmbeddingResult ---------------------------------------------------------
 
@@ -59,39 +54,3 @@ def test_embedding_result_is_frozen() -> None:
     res = EmbeddingResult(vectors=((1.0,),), dim=1)
     with pytest.raises(ValidationError):
         res.dim = 2  # type: ignore[misc]
-
-
-# --- EmbedderConfig ----------------------------------------------------------
-
-
-def test_config_defaults() -> None:
-    cfg = EmbedderConfig(api_key=SecretStr(FAKE_API_KEY))
-    assert cfg.backend == "gemini"
-    assert cfg.model == "gemini-embedding-2"
-    assert cfg.base_url is None
-    assert cfg.timeout == 60.0
-
-
-def test_config_query_instruction_default() -> None:
-    """No prefix by default: only some models want one."""
-    cfg = EmbedderConfig(api_key=SecretStr(FAKE_API_KEY))
-    assert cfg.query_instruction is None
-    assert QWEN3_QUERY_INSTRUCTION.startswith("Instruct:")
-
-
-def test_config_requires_api_key() -> None:
-    with pytest.raises(ValidationError):
-        EmbedderConfig()  # type: ignore[call-arg]
-
-
-def test_config_rejects_unknown_backend() -> None:
-    with pytest.raises(ValidationError):
-        EmbedderConfig(api_key=SecretStr(FAKE_API_KEY), backend="anthropic")  # type: ignore[arg-type]
-
-
-def test_config_secret_key_redacted_in_repr_and_str() -> None:
-    cfg = EmbedderConfig(api_key=SecretStr(FAKE_API_KEY))
-    assert FAKE_API_KEY not in repr(cfg)
-    assert FAKE_API_KEY not in str(cfg)
-    # The raw value is only recoverable through the explicit accessor.
-    assert cfg.api_key.get_secret_value() == FAKE_API_KEY

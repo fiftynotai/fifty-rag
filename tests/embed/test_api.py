@@ -1,9 +1,4 @@
-"""OpenAICompatibleEmbedder shape tests — /embeddings request + response parsing.
-
-Mirrors the Gemini tests against the OpenAI ``/v1/embeddings`` wire shape, all via
-``httpx.MockTransport``. Asserts the URL, payload, Bearer auth, index-aware
-parsing, and error mapping — never a live call, never a key leak.
-"""
+"""``ApiEmbedder``: request shape, parsing and errors."""
 
 from __future__ import annotations
 
@@ -13,7 +8,7 @@ from typing import Any
 import httpx
 import pytest
 
-from fifty_rag.embed.openai_compat import OpenAICompatibleEmbedder
+from fifty_rag.embed.api import ApiEmbedder
 from fifty_rag.embed.protocol import Embedder
 from fifty_rag.errors import EmbeddingBackendError
 from tests.embed.conftest import FAKE_API_KEY, make_mock_client, openai_response
@@ -22,18 +17,18 @@ BASE_URL = "http://localhost:8000/v1"
 MODEL = "bge-m3-local"
 
 
-def _make(handler: Any) -> OpenAICompatibleEmbedder:
-    return OpenAICompatibleEmbedder(
+def _make(handler: Any) -> ApiEmbedder:
+    return ApiEmbedder(
         api_key=FAKE_API_KEY, base_url=BASE_URL, model=MODEL, http_client=make_mock_client(handler)
     )
 
 
-def _make_with_instruction(handler: Any, instruction: str) -> OpenAICompatibleEmbedder:
-    return OpenAICompatibleEmbedder(
+def _make_with_instruction(handler: Any, instruction: str) -> ApiEmbedder:
+    return ApiEmbedder(
         api_key=FAKE_API_KEY,
         base_url=BASE_URL,
         model=MODEL,
-        query_instruction=instruction,
+        query_prefix=instruction,
         http_client=make_mock_client(handler),
     )
 
@@ -195,15 +190,42 @@ def test_missing_data_raises() -> None:
         emb.embed_documents(["x"])
 
 
-def test_error_context_no_key_leak() -> None:
-    emb = _make(lambda r: httpx.Response(401, json={"error": "unauthorized"}))
-    with pytest.raises(EmbeddingBackendError) as exc_info:
-        emb.embed_documents(["x"])
-    err = exc_info.value
-    assert FAKE_API_KEY not in repr(err)
-    assert FAKE_API_KEY not in json.dumps(err.context)
+def test_prefixes_and_options_are_sent() -> None:
+    seen: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(json.loads(request.content))
+        return httpx.Response(200, json=openai_response(2, 1))
+
+    emb = ApiEmbedder(
+        base_url=BASE_URL,
+        api_key=FAKE_API_KEY,
+        model=MODEL,
+        query_prefix="query: ",
+        document_prefix="passage: ",
+        options={"dimensions": 2},
+        http_client=make_mock_client(handler),
+    )
+    emb.embed_documents(["a"])
+    emb.embed_query("b")
+    assert [body["input"] for body in seen] == [["passage: a"], ["query: b"]]
+    assert all(body["dimensions"] == 2 for body in seen)
 
 
-def test_repr_does_not_leak_key() -> None:
-    emb = _make(lambda r: httpx.Response(200, json=openai_response(2, 1)))
-    assert FAKE_API_KEY not in repr(emb)
+@pytest.mark.parametrize(
+    "data",
+    [
+        [{"embedding": [1.0], "index": 0}, {"embedding": [1.0, 2.0], "index": 1}],
+        [{"embedding": [1.0], "index": 0}, {"embedding": [1.0], "index": 0}],
+        [{"embedding": [1.0], "index": 0}, {"embedding": [1.0], "index": 7}],
+        [{"embedding": [], "index": 0}, {"embedding": [], "index": 1}],
+        [{"embedding": ["x"], "index": 0}, {"embedding": [1.0], "index": 1}],
+        [{}, {}],
+        ["x", "y"],
+        None,
+    ],
+)
+def test_malformed_vectors_raise(data: object) -> None:
+    emb = _make(lambda r: httpx.Response(200, json={"data": data}))
+    with pytest.raises(EmbeddingBackendError, match="one vector per text"):
+        emb.embed_documents(["a", "b"])

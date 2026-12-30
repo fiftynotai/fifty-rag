@@ -194,7 +194,7 @@ class SemanticChunker:
 
     For long text without headings, such as transcripts. Sections within ``target_chars``
     stay whole and cost nothing. The others are embedded one extra time, each sentence
-    together with its neighbours, so indexing them takes about four times the embedding tokens.
+    together with the next, so indexing them takes about three times the embedding tokens.
 
     Args:
         embedder: Compares the sentences. It can be a cheaper one than the pipeline's.
@@ -273,12 +273,11 @@ class SemanticChunker:
         return [span for span in units if trim(text[slice(*span)])]
 
     def _gaps(self, text: str, units: Sequence[Span]) -> list[float]:
-        """Return how different each unit is from the next, from 0 to 2."""
-        last = len(units) - 1
-        texts = [
-            text[units[max(0, i - 1)][0] : units[min(last, i + 1)][1]].strip()
-            for i in range(len(units))
-        ]
+        """Return how different the text before each cut is from the text after it, 0 to 2.
+
+        Two units on each side are compared: one sentence alone says too little.
+        """
+        texts = [text[a[0] : b[1]].strip() for a, b in pairwise([units[0], *units, units[-1]])]
         vectors: list[tuple[float, ...]] = []
         for i in range(0, len(texts), _EMBED_BATCH):
             vectors += self._embedder.embed_documents(texts[i : i + _EMBED_BATCH]).vectors
@@ -287,7 +286,8 @@ class SemanticChunker:
                 "Embedder returned a different number of vectors than texts",
                 context={"n_texts": len(texts), "n_vectors": len(vectors)},
             )
-        return [1 - _cosine(a, b) for a, b in pairwise(vectors)]
+        # texts[i] ends with unit i, and texts[i + 2] starts with unit i + 1.
+        return [1 - _cosine(a, b) for a, b in zip(vectors, vectors[2:], strict=False)]
 
 
 def _cosine(a: Sequence[float], b: Sequence[float]) -> float:

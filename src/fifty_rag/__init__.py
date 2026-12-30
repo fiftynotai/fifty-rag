@@ -9,7 +9,7 @@ from __future__ import annotations
 from importlib.metadata import PackageNotFoundError, version
 
 from fifty_rag.answer import Answer, Source
-from fifty_rag.chat import ChatModel, OpenAICompatibleChat
+from fifty_rag.chat import ApiChat, ChatModel
 from fifty_rag.chunk import (
     Chunk,
     ChunkConfig,
@@ -24,12 +24,9 @@ from fifty_rag.chunk import (
     chunk_document,
 )
 from fifty_rag.embed import (
+    ApiEmbedder,
     Embedder,
-    EmbedderConfig,
     FakeEmbedder,
-    GeminiEmbedder,
-    OpenAICompatibleEmbedder,
-    build_embedder,
 )
 from fifty_rag.errors import (
     ChatError,
@@ -53,14 +50,13 @@ from fifty_rag.ingest import (
     ingest_document,
     ingest_text,
 )
-from fifty_rag.ingest.ocr import GeminiOCR, OpenAICompatibleOCR, TesseractOCR
+from fifty_rag.ingest.ocr import ApiOCR, TesseractOCR
 from fifty_rag.pipeline import RagPipeline
 from fifty_rag.rerank import (
+    ApiReranker,
+    ChatReranker,
     FakeReranker,
-    OpenAICompatibleReranker,
     RerankClient,
-    RerankerConfig,
-    build_reranker,
 )
 from fifty_rag.retrieve import (
     Citation,
@@ -85,8 +81,13 @@ except PackageNotFoundError:  # running from a source tree that is not installed
 
 __all__ = [
     "Answer",
+    "ApiChat",
+    "ApiEmbedder",
+    "ApiOCR",
+    "ApiReranker",
     "ChatError",
     "ChatModel",
+    "ChatReranker",
     "ChromaStore",
     "Chunk",
     "ChunkConfig",
@@ -94,7 +95,6 @@ __all__ = [
     "Citation",
     "DocumentMetadata",
     "Embedder",
-    "EmbedderConfig",
     "EmbeddingBackendError",
     "EmbeddingError",
     "EmptyDocumentError",
@@ -105,17 +105,11 @@ __all__ = [
     "FakeEmbedder",
     "FakeReranker",
     "FixedSizeChunker",
-    "GeminiEmbedder",
-    "GeminiOCR",
     "InMemoryStore",
     "IndexResult",
     "IngestedDocument",
     "IngestionError",
     "ManifestError",
-    "OpenAICompatibleChat",
-    "OpenAICompatibleEmbedder",
-    "OpenAICompatibleOCR",
-    "OpenAICompatibleReranker",
     "PageChunker",
     "Piece",
     "PostgresStore",
@@ -125,7 +119,6 @@ __all__ = [
     "RecordChunker",
     "RerankClient",
     "RerankError",
-    "RerankerConfig",
     "RetrievalResult",
     "RetrievedChunk",
     "Retriever",
@@ -138,8 +131,6 @@ __all__ = [
     "VectorStore",
     "VectorStoreError",
     "__version__",
-    "build_embedder",
-    "build_reranker",
     "chunk_document",
     "detect_lang",
     "evaluate",

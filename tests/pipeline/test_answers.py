@@ -12,6 +12,7 @@ import pytest
 
 from fifty_rag import (
     Answer,
+    ApiChat,
     ChatError,
     ChatModel,
     ChunkConfig,
@@ -19,7 +20,6 @@ from fifty_rag import (
     EvaluationError,
     FakeEmbedder,
     InMemoryStore,
-    OpenAICompatibleChat,
     RagPipeline,
     VectorStore,
     evaluate,
@@ -160,7 +160,7 @@ def test_ask_needs_a_chat_model(rag: RagPipeline) -> None:
         rag.ask("x")
 
 
-def _chat(*responses: httpx.Response | Exception, **options: Any) -> OpenAICompatibleChat:
+def _chat(*responses: httpx.Response | Exception, **options: Any) -> ApiChat:
     queue = list(responses)
 
     def handle(request: httpx.Request) -> httpx.Response:
@@ -172,7 +172,7 @@ def _chat(*responses: httpx.Response | Exception, **options: Any) -> OpenAICompa
             raise response
         return response
 
-    return OpenAICompatibleChat(
+    return ApiChat(
         api_key="sk-hidden",
         base_url="http://test/v1/",
         model="m",

@@ -15,15 +15,15 @@ First public version, 0.2.0.
   CSV, JSON, Markdown and text files, with an optional JSON manifest. Your own `loaders` add
   more types.
 - OCR for scanned PDF pages and images: on your own machine with Tesseract by default, or
-  with `GeminiOCR`, `OpenAICompatibleOCR` or any function when you pass one.
+  with `ApiOCR` or any function when you pass one.
 - Chunking along headings, with long sections cut between paragraphs, lines or sentences.
   Code and tables stay whole when they fit. English and Arabic section markers are
   recognized in PDF, text and unstyled Word files.
 - A `Chunker` interface, with five more chunkers: `FixedSizeChunker`, `PageChunker`,
   `RecordChunker`, `SmallToBigChunker` and `SemanticChunker`. Use your own class or function
   for all files or per file type.
-- Embedding through the Gemini API or any OpenAI-compatible endpoint, plus an offline
-  `FakeEmbedder`. Titles and headings are embedded with the text.
+- Models of any provider with an OpenAI-style API: `ApiEmbedder`, `ApiChat` and `ApiOCR`. Each
+  has its own `base_url`, `api_key` and `model`, all required. `FakeEmbedder` works offline. Titles and headings are embedded with the text.
 - Four stores behind one `VectorStore` interface: `InMemoryStore`, `ChromaStore`,
   `PostgresStore` (pgvector) and `QdrantStore`.
 - Hybrid search: meaning and keywords combined, or either one alone.
@@ -34,6 +34,6 @@ First public version, 0.2.0.
   with document, headings and pages.
 - `ask()`: answers written by any chat model, with numbered sources.
 - `evaluate()`: scores a search setup against questions with known answers.
-- Optional reranking by any OpenAI-compatible chat model. If it fails, the search still
+- Optional reranking by a rerank model (`ApiReranker`) or a chat model (`ChatReranker`). If it fails, the search still
   answers with the original ranking.
 - `fifty_rag.agent.search_tool`: a search tool for `fifty-agent-sdk` agents (`agent` extra).
