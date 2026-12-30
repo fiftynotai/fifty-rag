@@ -29,6 +29,9 @@ dependencies = [
     "httpx>=0.26.0",
     "pydantic>=2.5.0",
     "pypdf>=5.0.0",
+    # Turn scanned pages into images for OCR.
+    "pillow>=10.1.0",
+    "pypdfium2>=4.30.0",
 ]
 
 [project.urls]
@@ -44,9 +47,8 @@ postgres = ["psycopg[binary,pool]>=3.2.1"]
 # Older clients accept wrong vector sizes when used without a server.
 qdrant = ["qdrant-client>=1.20.0"]
 excel = ["openpyxl>=3.1.0"]
-ocr = ["pypdfium2>=4.30.0", "pillow>=10.1.0"]
 agent = ["fifty-agent-sdk>=1.1.0"]
-all = ["fifty-rag[chroma,postgres,qdrant,excel,ocr,agent]"]
+all = ["fifty-rag[chroma,postgres,qdrant,excel,agent]"]
 dev = [
     # ruff and mypy are pinned exactly because their output is the CI verdict.
     "mypy==2.3.0",

@@ -40,7 +40,7 @@ jobs:
           pip install -e ".[dev,all]"
 
       - name: Install Tesseract
-        run: sudo apt-get update && sudo apt-get install -y tesseract-ocr
+        run: sudo apt-get update && sudo apt-get install -y tesseract-ocr tesseract-ocr-ara fonts-dejavu-core
 
       - name: Ruff lint
         run: ruff check .

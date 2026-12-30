@@ -7,7 +7,7 @@ fifty-rag is a plug-and-play rag pipeline for python. point it at a folder, ask 
 
 ## At a glance
 
-- reads pdf, word, powerpoint, excel, opendocument, epub, html, email, csv, json, markdown and text. scanned pdfs and images too, with ocr. any other type through a function of yours.
+- reads pdf, word, powerpoint, excel, opendocument, epub, html, email, csv, json, markdown and text. scanned pdfs too, on your own machine or with an ai model. any other type through a function of yours.
 - splits documents along their headings, so a citation names the section and the page.
 - searches by meaning and by exact words together, so names, codes and error numbers are found.
 - stores vectors in memory, in a chromadb folder, in postgres (pgvector) or in qdrant.
@@ -27,7 +27,6 @@ Extras:
 
 - `chroma`, `postgres`, `qdrant`: the stores that survive a restart.
 - `excel`: xlsx files.
-- `ocr`: scanned pdfs. the free [tesseract](https://tesseract-ocr.github.io) program is installed separately.
 - `agent`: `fifty_rag.agent.search_tool`, for `fifty-agent-sdk` agents.
 - `all`: all of the above.
 
@@ -94,20 +93,42 @@ To set an id, title or language per document, list them in a manifest and use `r
 | Tables | `.xlsx` `.xlsm` `.csv` `.tsv` | first row is the header, every row keeps its column names |
 | Web and data | `.html` `.htm` `.xhtml` `.json` `.jsonl` | menus and scripts are left out |
 | Mail | `.eml` | without attachments |
-| Images | `.png` `.jpg` `.tiff` `.bmp` `.webp` | only with `ocr=` |
+| Images | `.png` `.jpg` `.tiff` `.bmp` `.webp` | see [scans](#scans) |
 
 ```python
-from fifty_rag import TesseractOCR
-
-rag = RagPipeline(
-    embedder=embedder,
-    store=store,
-    ocr=TesseractOCR("ara+eng"),
-    loaders={".rtf": read_rtf},
-)
+rag = RagPipeline(embedder=embedder, store=store, loaders={".rtf": read_rtf})
 ```
 
-`ocr` runs on images and on pdf pages without text. any function from image bytes to text works, such as a cloud service. `loaders` adds a file type or replaces a built-in one: a function from a path to markdown.
+`loaders` adds a file type or replaces a built-in one: a function from a path to markdown.
+
+### Scans
+
+Pdf pages without text are read by [tesseract](https://tesseract-ocr.github.io), a free program that runs on your machine. Nothing is sent anywhere. Install it once:
+
+```
+brew install tesseract tesseract-lang       # macOS
+apt install tesseract-ocr tesseract-ocr-ara # Debian, Ubuntu: one package per language
+```
+
+It detects the writing system of each page, such as Arabic or Latin. If the language data or tesseract itself is missing, the error says what to install. One exception: a pdf with only some scanned pages is indexed without them, with a logged warning, when tesseract is missing.
+
+An ai model can read scans instead. **It sends every scanned page to that provider**, one billed request per page, and only happens if you ask for it:
+
+```python
+from fifty_rag import GeminiOCR, OpenAICompatibleOCR, TesseractOCR
+
+GeminiOCR(api_key="...", model="your-gemini-model")
+OpenAICompatibleOCR(api_key="...", base_url="https://api.openai.com/v1", model="your-vision-model")
+TesseractOCR("deu+fra")  # tesseract with languages you choose
+
+rag = RagPipeline(embedder=embedder, store=store, ocr=GeminiOCR(api_key="...", model="..."))
+```
+
+- the model must accept images. a local one behind ollama or vllm keeps pages on your machine too.
+- pages that already have text are never sent. there is no fallback from tesseract to a model.
+- your embedding model still receives the text of every document, whoever read it. use a local one if that must not leave either.
+- images in a folder are read only when you pass `ocr=`, because most are logos and screenshots. a single image given to `index` is always read.
+- any function from image bytes to text works as `ocr`, and `ocr=None` turns it off.
 
 ### Stores
 

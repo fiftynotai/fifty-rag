@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-import shutil
 import zipfile
 from pathlib import Path
 
 import pytest
 
-from fifty_rag import DocumentMetadata, ExtractionError, TesseractOCR, chunk_document
+from fifty_rag import DocumentMetadata, ExtractionError, chunk_document
 from fifty_rag.errors import EmptyDocumentError
 from fifty_rag.ingest import IngestedDocument, find_documents, ingest_document, ingest_text
 from tests.ingest.synthetic import make_blank_pdf
@@ -270,12 +269,11 @@ def test_failing_loader_raises_extraction_error(tmp_path: Path) -> None:
 def test_images_need_ocr(tmp_path: Path) -> None:
     (tmp_path / "a.png").write_bytes(b"image bytes")
     with pytest.raises(ExtractionError, match="unsupported"):
-        _load(tmp_path / "a.png")
+        _load(tmp_path / "a.png", ocr=None)
     assert _load(tmp_path / "a.png", ocr=lambda image: image.decode()).text == "image bytes"
 
 
 def test_only_pdf_pages_without_text_go_to_ocr(tmp_path: Path) -> None:
-    pytest.importorskip("pypdfium2")
     path = make_blank_pdf(tmp_path / "scan.pdf") or tmp_path / "scan.pdf"
     seen: list[bytes] = []
 
@@ -283,30 +281,8 @@ def test_only_pdf_pages_without_text_go_to_ocr(tmp_path: Path) -> None:
         seen.append(image)
         return "scanned words"
 
-    with pytest.raises(EmptyDocumentError, match="OCR"):
-        _load(path)
+    with pytest.raises(EmptyDocumentError):
+        _load(path, ocr=None)
     assert "scanned words" in _load(path, ocr=ocr).text
     assert seen
     assert all(image.startswith(b"\x89PNG") for image in seen)
-
-
-def test_tesseract_errors(tmp_path: Path) -> None:
-    with pytest.raises(ExtractionError, match="installed"):
-        TesseractOCR(command="no-such-program")(b"")
-
-
-@pytest.mark.skipif(shutil.which("tesseract") is None, reason="Tesseract is not installed")
-def test_tesseract_reads_a_scan(tmp_path: Path) -> None:
-    pytest.importorskip("pypdfium2")
-    from PIL import Image, ImageDraw, ImageFont
-
-    image = Image.new("RGB", (1200, 300), "white")
-    ImageDraw.Draw(image).text(
-        (60, 90), "Refund window", fill="black", font=ImageFont.load_default(96)
-    )
-    image.save(tmp_path / "a.png")
-    image.save(tmp_path / "a.pdf", resolution=150)
-    for name in ("a.png", "a.pdf"):
-        assert "Refund window" in _load(tmp_path / name, ocr=TesseractOCR()).text
-    with pytest.raises(ExtractionError, match="Tesseract failed"):
-        TesseractOCR()(b"not an image")

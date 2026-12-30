@@ -61,6 +61,16 @@ class OpenAICompatibleChat:
 
     def complete(self, system: str, user: str) -> str:
         """Return the model's reply to ``user``."""
+        return self.send(
+            [{"role": "system", "content": system}, {"role": "user", "content": user}]
+        )[0]
+
+    def send(self, messages: list[dict[str, Any]]) -> tuple[str, str | None]:
+        """Send messages in the API's own format. Return the reply and why it ended.
+
+        Raises:
+            ChatError: If the model cannot be reached or gives no text.
+        """
         context: dict[str, Any] = {"model": self._model}
         try:
             response = post_json(
@@ -68,10 +78,7 @@ class OpenAICompatibleChat:
                 f"{self._base_url}/chat/completions",
                 body={
                     "model": self._model,
-                    "messages": [
-                        {"role": "system", "content": system},
-                        {"role": "user", "content": user},
-                    ],
+                    "messages": messages,
                     **self._options,
                 },
                 headers={"Authorization": f"Bearer {self._api_key}"},
@@ -88,12 +95,13 @@ class OpenAICompatibleChat:
                 context={**context, "status_code": response.status_code},
             )
         try:
-            content = response.json()["choices"][0]["message"]["content"]
-        except (ValueError, KeyError, IndexError, TypeError) as exc:
+            choice = response.json()["choices"][0]
+            content, reason = choice["message"].get("content"), choice.get("finish_reason")
+        except (ValueError, KeyError, IndexError, TypeError, AttributeError) as exc:
             raise ChatError("the chat model's response is malformed", context=context) from exc
         if not isinstance(content, str) or not content.strip():
             raise ChatError("the chat model returned no text", context=context)
-        return content.strip()
+        return content.strip(), reason
 
 
 __all__ = ["ChatModel", "OpenAICompatibleChat"]

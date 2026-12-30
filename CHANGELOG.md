@@ -14,7 +14,8 @@ First public version, 0.2.0.
 - Loading of PDF, Word, PowerPoint, Excel (`excel` extra), OpenDocument, EPUB, HTML, email,
   CSV, JSON, Markdown and text files, with an optional JSON manifest. Your own `loaders` add
   more types.
-- OCR for scanned PDF pages (`ocr` extra) and images, with Tesseract or any function.
+- OCR for scanned PDF pages and images: on your own machine with Tesseract by default, or
+  with `GeminiOCR`, `OpenAICompatibleOCR` or any function when you pass one.
 - Chunking along headings, with a size-based fallback. English and Arabic section markers
   are recognized in PDF, text and unstyled Word files.
 - Embedding through the Gemini API or any OpenAI-compatible endpoint, plus an offline

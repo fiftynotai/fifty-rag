@@ -35,7 +35,7 @@ class ExtractionError(IngestionError):
 
 
 class EmptyDocumentError(IngestionError):
-    """A document was read but holds no text, such as a scanned PDF without OCR."""
+    """A document was read but holds no text, such as a PDF of blank pages."""
 
 
 class ManifestError(RagError):

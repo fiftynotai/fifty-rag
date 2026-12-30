@@ -1,12 +1,12 @@
 """Read a file's text: picks the reader by suffix, and uses OCR where there is no text.
 
-Without an OCR engine a scanned PDF extracts to nothing; the ingest layer reports that as
-:class:`~fifty_rag.errors.EmptyDocumentError`.
+OCR runs on your own machine with Tesseract unless you pass another engine.
 """
 
 from __future__ import annotations
 
 import html
+import logging
 import re
 import zipfile
 from collections.abc import Callable, Mapping
@@ -19,7 +19,9 @@ from pypdf.errors import PyPdfError
 from fifty_rag.errors import ExtractionError
 from fifty_rag.ingest.formats import READERS, Extracted, decode
 from fifty_rag.ingest.models import PageText
-from fifty_rag.ingest.ocr import OCR, render_pdf_pages
+from fifty_rag.ingest.ocr import DEFAULT_OCR, OCR, render_pdf_pages
+
+_log: Final = logging.getLogger(__name__)
 
 SUFFIXES: Final[dict[str, str]] = {
     ".pdf": "pdf",
@@ -49,7 +51,7 @@ SUFFIXES: Final[dict[str, str]] = {
 IMAGE_SUFFIXES: Final[frozenset[str]] = frozenset(
     {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp", ".webp"}
 )
-"""Image suffixes, read only when there is an OCR engine."""
+"""Image suffixes, read with OCR."""
 
 Loader = Callable[[Path], str]
 """Your own reader for a file type: a path in, Markdown or plain text out."""
@@ -147,9 +149,12 @@ def extract_plain_text(path: Path) -> str:
 
 
 def extract(
-    path: Path, *, ocr: OCR | None = None, loaders: Mapping[str, Loader] | None = None
+    path: Path, *, ocr: OCR | None = DEFAULT_OCR, loaders: Mapping[str, Loader] | None = None
 ) -> Extracted:
     """Read a file with the reader for its suffix. ``loaders`` come before built-in readers.
+
+    PDF pages without text go to ``ocr``. If Tesseract is only the default and is not
+    installed, a PDF with some text is read without those pages, with a logged warning.
 
     Raises:
         ExtractionError: If the file is unreadable or of an unsupported type.
@@ -159,17 +164,29 @@ def extract(
         if loaders and suffix in loaders:
             return Extracted([loaders[suffix](path)], markdown=True)
         if ocr is not None and suffix in IMAGE_SUFFIXES:
-            return Extracted([ocr(path.read_bytes())])
+            return Extracted([ocr(path.read_bytes())], markdown=getattr(ocr, "markdown", False))
         ext = format_of(path)
         if ext in READERS:
             return READERS[ext](path)
         if ext == "pdf":
             pages = extract_pdf_pages(path)
             blank = [i for i, text in enumerate(pages) if not text.strip()]
-            if ocr is not None and blank:
-                for i, image in zip(blank, render_pdf_pages(path, blank), strict=True):
-                    pages[i] = ocr(image)
-            return Extracted(pages)
+            if ocr is None or not blank:
+                return Extracted(pages)
+            all_scanned = len(blank) == len(pages)
+            if ocr is DEFAULT_OCR and not DEFAULT_OCR.available and not all_scanned:
+                _log.warning(
+                    "%s: %s of %s pages have no text and were left out. If they are scans, "
+                    "install Tesseract or pass ocr=.",
+                    path.name,
+                    len(blank),
+                    len(pages),
+                )
+                return Extracted(pages)
+            images = render_pdf_pages(path, blank, dpi=getattr(ocr, "dpi", 300))
+            for i, image in zip(blank, images, strict=True):
+                pages[i] = ocr(image)
+            return Extracted(pages, markdown=all_scanned and getattr(ocr, "markdown", False))
         if ext == "docx":
             text = extract_docx_text(path)
             return Extracted([text], markdown=re.search(r"^#{1,6} \S", text, re.M) is not None)

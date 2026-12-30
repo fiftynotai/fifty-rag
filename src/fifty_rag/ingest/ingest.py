@@ -12,7 +12,7 @@ from fifty_rag.ingest.formats import Extracted, html_to_markdown
 from fifty_rag.ingest.manifest import load_corpus_manifest
 from fifty_rag.ingest.models import DocumentMetadata, IngestedDocument, PageText
 from fifty_rag.ingest.normalize import normalize_text
-from fifty_rag.ingest.ocr import OCR
+from fifty_rag.ingest.ocr import DEFAULT_OCR, OCR
 
 
 def _assemble(raw: Extracted, meta: DocumentMetadata, ext: str) -> IngestedDocument:
@@ -20,7 +20,7 @@ def _assemble(raw: Extracted, meta: DocumentMetadata, ext: str) -> IngestedDocum
     text = "\n".join(p.text for p in pages if p.text).strip()
     if not text:
         raise EmptyDocumentError(
-            f"document {meta.file or meta.doc_id!r} has no extractable text (a scan needs an OCR engine)",
+            f"document {meta.file or meta.doc_id!r} has no extractable text",
             context={"file": meta.file, "doc_id": meta.doc_id},
         )
     if meta.title is None and raw.title:
@@ -32,7 +32,7 @@ def ingest_document(
     path: Path,
     meta: DocumentMetadata,
     *,
-    ocr: OCR | None = None,
+    ocr: OCR | None = DEFAULT_OCR,
     loaders: Mapping[str, Loader] | None = None,
 ) -> IngestedDocument:
     """Load one file. The file's own title is used when ``meta`` has none.
@@ -40,8 +40,8 @@ def ingest_document(
     Args:
         path: The file.
         meta: Its id and whatever else is known about it.
-        ocr: Reads images and PDF pages without text, e.g.
-            :class:`~fifty_rag.ingest.ocr.TesseractOCR`.
+        ocr: Reads images and PDF pages without text. Tesseract by default, on your own
+            machine. ``None`` turns it off.
         loaders: Your own readers by lowercase suffix, e.g. ``{".rtf": read_rtf}``.
 
     Raises:
@@ -86,10 +86,17 @@ def find_documents(root: Path, *, extra_suffixes: Collection[str] = ()) -> list[
     )
 
 
-def ingest_corpus(root: Path, manifest_path: Path) -> list[IngestedDocument]:
+def ingest_corpus(
+    root: Path,
+    manifest_path: Path,
+    *,
+    ocr: OCR | None = DEFAULT_OCR,
+    loaders: Mapping[str, Loader] | None = None,
+) -> list[IngestedDocument]:
     """Load every document listed in a manifest, in manifest order.
 
-    Each row's ``file`` is resolved against ``root`` and must stay inside it.
+    Each row's ``file`` is resolved against ``root`` and must stay inside it. ``ocr`` and ``loaders``
+    are those of :func:`ingest_document`.
 
     Raises:
         ManifestError: If the manifest is invalid or a row points outside ``root``.
@@ -106,7 +113,7 @@ def ingest_corpus(root: Path, manifest_path: Path) -> list[IngestedDocument]:
                 "manifest file path escapes the corpus root",
                 context={"file": row.file, "root": str(root_resolved)},
             )
-        docs.append(ingest_document(path, row.to_metadata()))
+        docs.append(ingest_document(path, row.to_metadata(), ocr=ocr, loaders=loaders))
     return docs
 
 

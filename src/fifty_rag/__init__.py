@@ -41,7 +41,7 @@ from fifty_rag.ingest import (
     ingest_document,
     ingest_text,
 )
-from fifty_rag.ingest.ocr import TesseractOCR
+from fifty_rag.ingest.ocr import GeminiOCR, OpenAICompatibleOCR, TesseractOCR
 from fifty_rag.pipeline import RagPipeline
 from fifty_rag.rerank import (
     FakeReranker,
@@ -92,6 +92,7 @@ __all__ = [
     "FakeEmbedder",
     "FakeReranker",
     "GeminiEmbedder",
+    "GeminiOCR",
     "InMemoryStore",
     "IndexResult",
     "IngestedDocument",
@@ -99,6 +100,7 @@ __all__ = [
     "ManifestError",
     "OpenAICompatibleChat",
     "OpenAICompatibleEmbedder",
+    "OpenAICompatibleOCR",
     "OpenAICompatibleReranker",
     "PostgresStore",
     "QdrantStore",

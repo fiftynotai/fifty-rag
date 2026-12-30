@@ -18,7 +18,7 @@ from fifty_rag.indexing import IndexResult, SkippedFile, index_chunks
 from fifty_rag.ingest.extract import IMAGE_SUFFIXES, Loader
 from fifty_rag.ingest.ingest import find_documents, ingest_document, ingest_text
 from fifty_rag.ingest.models import DocumentMetadata, IngestedDocument, Scalar
-from fifty_rag.ingest.ocr import OCR
+from fifty_rag.ingest.ocr import DEFAULT_OCR, OCR
 from fifty_rag.rerank.protocol import RerankClient
 from fifty_rag.retrieve.models import RetrievalResult
 from fifty_rag.retrieve.retriever import LangDetector, Retriever, SearchMode
@@ -27,6 +27,7 @@ from fifty_rag.store.protocol import VectorStore
 
 # Raise it when the same file would now be stored differently, so it is indexed again.
 _INDEX_FORMAT: Final[int] = 1
+_OCR_SUFFIXES: Final[frozenset[str]] = IMAGE_SUFFIXES | {".pdf"}
 
 
 class RagPipeline:
@@ -45,7 +46,11 @@ class RagPipeline:
             must then be indexed with a ``lang``.
         batch_size: Most texts per embedding request.
         chat: Writes the answers of :meth:`ask`.
-        ocr: Reads scanned PDF pages and images, e.g. :class:`~fifty_rag.TesseractOCR`.
+        ocr: Reads PDF pages without text, and images. The default is
+            :class:`~fifty_rag.TesseractOCR`, which works on your own machine. Pages are sent
+            to an AI model only if you pass :class:`~fifty_rag.GeminiOCR` or
+            :class:`~fifty_rag.OpenAICompatibleOCR`. ``None`` turns it off. Images inside a
+            folder are read only if you pass an engine, since most are not documents.
         loaders: Your own readers for more file types, or instead of a built-in one:
             ``{".rtf": read_rtf}``, where ``read_rtf`` takes a path and returns Markdown.
     """
@@ -61,7 +66,7 @@ class RagPipeline:
         lang_detector: LangDetector | None = None,
         batch_size: int = 100,
         chat: ChatModel | None = None,
-        ocr: OCR | None = None,
+        ocr: OCR | None = DEFAULT_OCR,
         loaders: Mapping[str, Loader] | None = None,
     ) -> None:
         if batch_size <= 0:
@@ -127,7 +132,8 @@ class RagPipeline:
         if remove_missing and not is_folder:
             raise IngestionError(f"remove_missing needs a folder, got {str(root)!r}")
         if is_folder:
-            extra = {*self._loaders, *(IMAGE_SUFFIXES if self._ocr is not None else ())}
+            with_images = self._ocr is not None and self._ocr is not DEFAULT_OCR
+            extra = {*self._loaders, *(IMAGE_SUFFIXES if with_images else ())}
             found = find_documents(root, extra_suffixes=extra)
             files = [(file, file.relative_to(root).as_posix()) for file in found]
             if remove_missing and not files:
@@ -151,7 +157,7 @@ class RagPipeline:
                 )
                 self._check_lang(meta)
                 try:
-                    fingerprint = self._fingerprint(_digest(file), meta, origin)
+                    fingerprint = self._fingerprint(file, meta, origin)
                     if not force and self._is_current(meta, fingerprint):
                         unchanged += 1
                         continue
@@ -258,23 +264,26 @@ class RagPipeline:
                 f"document {meta.doc_id!r} needs a lang: this pipeline has a lang_detector"
             )
 
-    def _fingerprint(
-        self, digest: str, meta: DocumentMetadata, origin: Mapping[str, Scalar]
-    ) -> str:
+    def _fingerprint(self, file: Path, meta: DocumentMetadata, origin: Mapping[str, Scalar]) -> str:
         """Identify everything that decides what is stored for a file."""
         config = self._chunk_config or ChunkConfig()
         size_fn = getattr(config.size_fn, "__qualname__", type(config.size_fn).__qualname__)
         parts = [
             _INDEX_FORMAT,
-            digest,
+            _digest(file),
             meta.model_dump_json(),
             sorted(origin.items()),
             config.model_dump_json(exclude={"size_fn"}),
             size_fn,
             _describe(self._embedder),
-            self._ocr is not None,
+            self._describe_ocr() if file.suffix.lower() in _OCR_SUFFIXES else None,
         ]
         return hashlib.sha256(repr(parts).encode()).hexdigest()
+
+    def _describe_ocr(self) -> str:
+        if self._ocr is DEFAULT_OCR and not DEFAULT_OCR.available:
+            return "missing"  # so that installing it reads the scans that were left out
+        return _describe(self._ocr)
 
     def _is_current(self, meta: DocumentMetadata, fingerprint: str) -> bool:
         """Whether the store holds this exact version of a document, complete."""
@@ -375,10 +384,12 @@ def _digest(path: Path) -> str:
         ) from exc
 
 
-def _describe(embedder: Embedder) -> str:
-    """Name the embedder and its model. A default ``repr`` changes on every run: leave it out."""
-    text = repr(embedder)
-    return type(embedder).__qualname__ if " at 0x" in text else text
+def _describe(part: object) -> str:
+    """Name a part and its model. A default ``repr`` changes on every run: leave it out."""
+    text = repr(part)
+    if " at 0x" not in text:
+        return text
+    return str(getattr(part, "__qualname__", type(part).__qualname__))
 
 
 __all__ = ["RagPipeline"]
