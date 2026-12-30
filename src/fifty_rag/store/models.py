@@ -74,6 +74,8 @@ def build_record(chunk: Chunk, embedding: tuple[float, ...]) -> EmbeddingRecord:
         value = getattr(chunk, key)
         if value is not None:
             metadata[key] = value
+    if chunk.context is not None:
+        metadata["context_text"] = chunk.context
     return EmbeddingRecord(
         id=deterministic_id(
             doc_id=chunk.doc_id, lang=chunk.lang, pages=chunk.pages, index=chunk.index

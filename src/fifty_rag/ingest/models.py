@@ -15,6 +15,7 @@ UNSAFE_KEY_RE: Final = re.compile(r"[.\"\\\[\]\x00-\x1f]")
 
 RESERVED_METADATA_KEYS: Final[frozenset[str]] = frozenset(
     {
+        "context_text",
         "doc_id",
         "file",
         "fingerprint",

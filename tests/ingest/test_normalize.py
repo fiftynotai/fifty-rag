@@ -84,3 +84,11 @@ def test_does_not_drop_arabic_characters() -> None:
     out = normalize_text(arabic)
     for ch in set(arabic) - {" "}:
         assert ch in out
+
+
+def test_keep_layout_keeps_indentation_and_code() -> None:
+    text = "- a   b\n    - c\n\n\n\n```\nx   = 1\n\n\n\n    y\n```\nend  "
+    out = normalize_text(text, keep_layout=True)
+    assert out == "- a b\n    - c\n\n```\nx   = 1\n\n\n\n    y\n```\nend"
+    assert normalize_text(out, keep_layout=True) == out
+    assert normalize_text("    a\n      b", keep_layout=True) == "a\n  b"

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import re
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any, Final, Literal
@@ -11,11 +12,13 @@ from typing import Any, Final, Literal
 from fifty_rag.answer import ANSWER_PROMPT, Answer, write_answer
 from fifty_rag.chat import ChatModel
 from fifty_rag.chunk.chunker import chunk_document
+from fifty_rag.chunk.chunkers import SectionChunker
 from fifty_rag.chunk.models import Chunk, ChunkConfig
+from fifty_rag.chunk.protocol import Chunker, ChunkFunction
 from fifty_rag.embed.protocol import Embedder
-from fifty_rag.errors import ExtractionError, IngestionError
+from fifty_rag.errors import EmptyDocumentError, ExtractionError, IngestionError
 from fifty_rag.indexing import IndexResult, SkippedFile, index_chunks
-from fifty_rag.ingest.extract import IMAGE_SUFFIXES, Loader
+from fifty_rag.ingest.extract import IMAGE_SUFFIXES, SUFFIXES, Loader
 from fifty_rag.ingest.ingest import find_documents, ingest_document, ingest_text
 from fifty_rag.ingest.models import DocumentMetadata, IngestedDocument, Scalar
 from fifty_rag.ingest.ocr import DEFAULT_OCR, OCR
@@ -26,7 +29,7 @@ from fifty_rag.store.filters import Where
 from fifty_rag.store.protocol import VectorStore
 
 # Raise it when the same file would now be stored differently, so it is indexed again.
-_INDEX_FORMAT: Final[int] = 1
+_INDEX_FORMAT: Final[int] = 2
 _OCR_SUFFIXES: Final[frozenset[str]] = IMAGE_SUFFIXES | {".pdf"}
 
 
@@ -41,7 +44,11 @@ class RagPipeline:
         store: Where the vectors live.
         reranker: Optional second stage that reorders search hits.
         rerank_top_n: How many hits the reranker sees before trimming to ``k``.
-        chunk_config: Chunk sizes.
+        chunker: How documents are split: a built-in :class:`~fifty_rag.Chunker`, your own, or
+            a function from a document to its parts. A :class:`~fifty_rag.ChunkConfig` only
+            changes the sizes of the default, :class:`~fifty_rag.SectionChunker`.
+        chunkers: Another chunker, or other sizes, for some file types:
+            ``{".csv": RecordChunker(), ".md": ChunkConfig(target_chars=500)}``.
         lang_detector: Optional. Limits each search to the query's language; every document
             must then be indexed with a ``lang``.
         batch_size: Most texts per embedding request.
@@ -62,7 +69,8 @@ class RagPipeline:
         store: VectorStore,
         reranker: RerankClient | None = None,
         rerank_top_n: int = 20,
-        chunk_config: ChunkConfig | None = None,
+        chunker: Chunker | ChunkFunction | ChunkConfig | None = None,
+        chunkers: Mapping[str, Chunker | ChunkFunction | ChunkConfig] | None = None,
         lang_detector: LangDetector | None = None,
         batch_size: int = 100,
         chat: ChatModel | None = None,
@@ -73,7 +81,6 @@ class RagPipeline:
             raise ValueError(f"batch_size must be positive, got {batch_size}")
         self._embedder = embedder
         self._store = store
-        self._chunk_config = chunk_config
         self._needs_lang = lang_detector is not None
         self._batch_size = batch_size
         self._chat = chat
@@ -81,6 +88,10 @@ class RagPipeline:
         self._loaders = {suffix.lower(): loader for suffix, loader in (loaders or {}).items()}
         if not all(suffix.startswith(".") for suffix in self._loaders):
             raise ValueError("loaders are keyed by suffix with its dot, e.g. '.rtf'")
+        self._chunker = _as_chunker(chunker)
+        self._chunkers = {s.lower(): _as_chunker(c) for s, c in (chunkers or {}).items()}
+        if not all(suffix.startswith(".") for suffix in self._chunkers):
+            raise ValueError("chunkers are keyed by suffix with its dot, e.g. '.csv'")
         self._retriever = Retriever(
             store=store,
             embedder=embedder,
@@ -145,7 +156,7 @@ class RagPipeline:
         skipped: list[SkippedFile] = []
         unchanged = 0
 
-        def load() -> Iterable[tuple[IngestedDocument, dict[str, Scalar]]]:
+        def load() -> Iterable[tuple[DocumentMetadata, list[Chunk], dict[str, Scalar]]]:
             nonlocal unchanged
             for file, name in files:
                 meta = DocumentMetadata(
@@ -162,12 +173,13 @@ class RagPipeline:
                         unchanged += 1
                         continue
                     document = ingest_document(file, meta, ocr=self._ocr, loaders=self._loaders)
+                    chunks = self._chunk(document)
                 except IngestionError as exc:
                     if on_error == "raise":
                         raise
                     skipped.append(SkippedFile(file=name, reason=str(exc)))
                 else:
-                    yield document, {**origin, "fingerprint": fingerprint}
+                    yield meta, chunks, {**origin, "fingerprint": fingerprint}
 
         result = self._index(load())
         deleted: list[str] = []
@@ -218,10 +230,16 @@ class RagPipeline:
                 ``lang``: searches would never find it.
             EmbeddingError: If embedding or storing fails.
         """
-        return self._index((document, {}) for document in documents)
+
+        def load() -> Iterable[tuple[DocumentMetadata, list[Chunk], dict[str, Scalar]]]:
+            for document in documents:
+                self._check_lang(document.metadata)
+                yield document.metadata, self._chunk(document), {}
+
+        return self._index(load())
 
     def _index(
-        self, documents: Iterable[tuple[IngestedDocument, dict[str, Scalar]]]
+        self, documents: Iterable[tuple[DocumentMetadata, list[Chunk], dict[str, Scalar]]]
     ) -> IndexResult:
         total = IndexResult()
         pending: list[Chunk] = []
@@ -244,10 +262,7 @@ class RagPipeline:
             pending.clear()
             markers.clear()
 
-        for document, marker in documents:
-            meta = document.metadata
-            self._check_lang(meta)
-            chunks = chunk_document(document, self._chunk_config)
+        for meta, chunks, marker in documents:
             if "fingerprint" in marker:
                 # The count shows later whether all of the document's chunks were stored.
                 marker = {**marker, "fingerprint": f"{marker['fingerprint']}:{len(chunks)}"}
@@ -258,6 +273,20 @@ class RagPipeline:
         flush()
         return total
 
+    def _chunker_for(self, file: str | None, ext: str) -> Chunker | ChunkFunction:
+        suffix = Path(file or "").suffix.lower()
+        return self._chunkers.get(suffix) or self._chunkers.get(f".{ext}") or self._chunker
+
+    def _chunk(self, document: IngestedDocument) -> list[Chunk]:
+        meta = document.metadata
+        chunks = chunk_document(document, self._chunker_for(meta.file, document.ext))
+        if not chunks:  # storing nothing would silently leave an older version in place
+            raise EmptyDocumentError(
+                f"the chunker made no chunks from {meta.file or meta.doc_id!r}",
+                context={"file": meta.file, "doc_id": meta.doc_id},
+            )
+        return chunks
+
     def _check_lang(self, meta: DocumentMetadata) -> None:
         if self._needs_lang and meta.lang is None:
             raise ValueError(
@@ -266,17 +295,16 @@ class RagPipeline:
 
     def _fingerprint(self, file: Path, meta: DocumentMetadata, origin: Mapping[str, Scalar]) -> str:
         """Identify everything that decides what is stored for a file."""
-        config = self._chunk_config or ChunkConfig()
-        size_fn = getattr(config.size_fn, "__qualname__", type(config.size_fn).__qualname__)
+        suffix = file.suffix.lower()
+        chunker = self._chunker_for(file.name, SUFFIXES.get(suffix, suffix.lstrip(".")))
         parts = [
             _INDEX_FORMAT,
             _digest(file),
             meta.model_dump_json(),
             sorted(origin.items()),
-            config.model_dump_json(exclude={"size_fn"}),
-            size_fn,
+            _describe(chunker),
             _describe(self._embedder),
-            self._describe_ocr() if file.suffix.lower() in _OCR_SUFFIXES else None,
+            self._describe_ocr() if suffix in _OCR_SUFFIXES else None,
         ]
         return hashlib.sha256(repr(parts).encode()).hexdigest()
 
@@ -384,12 +412,15 @@ def _digest(path: Path) -> str:
         ) from exc
 
 
+def _as_chunker(chunker: Chunker | ChunkFunction | ChunkConfig | None) -> Chunker | ChunkFunction:
+    if chunker is None or isinstance(chunker, ChunkConfig):
+        return SectionChunker(chunker)
+    return chunker
+
+
 def _describe(part: object) -> str:
-    """Name a part and its model. A default ``repr`` changes on every run: leave it out."""
-    text = repr(part)
-    if " at 0x" not in text:
-        return text
-    return str(getattr(part, "__qualname__", type(part).__qualname__))
+    """Name a part and its settings, without the memory addresses, which change on every run."""
+    return re.sub(r" at 0x[0-9a-fA-F]+", "", repr(part))
 
 
 __all__ = ["RagPipeline"]

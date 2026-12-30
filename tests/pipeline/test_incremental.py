@@ -51,7 +51,7 @@ class _OtherModel(FakeEmbedder):
     ("options", "arguments"),
     [
         ({"embedder": _OtherModel()}, {}),
-        ({"chunk_config": ChunkConfig(target_chars=500)}, {}),
+        ({"chunker": ChunkConfig(target_chars=500)}, {}),
         ({}, {"metadata": {"team": "a"}}),
         ({}, {"source": "wiki"}),
     ],
@@ -67,9 +67,9 @@ def test_changed_settings_index_everything_again(
 def test_half_stored_document_is_indexed_again(store: VectorStore, tmp_path: Path) -> None:
     (tmp_path / "a.txt").write_text("some words here. " * 40)
     config = ChunkConfig(target_chars=50, max_chars=60, overlap_chars=0)
-    chunks = _rag(store, chunk_config=config).index(tmp_path).chunks
+    chunks = _rag(store, chunker=config).index(tmp_path).chunks
     store.delete(store.ids()[:1])
-    assert _rag(store, chunk_config=config).index(tmp_path).documents == 1
+    assert _rag(store, chunker=config).index(tmp_path).documents == 1
     assert store.count() == chunks
 
 

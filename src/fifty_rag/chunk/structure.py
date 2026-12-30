@@ -16,6 +16,8 @@ from __future__ import annotations
 
 import re
 
+from fifty_rag._markdown import fenced_lines
+
 # A heading line is short — long lines are prose, not headings. This guards the
 # bare-number and keyword matchers against false positives like a paragraph that
 # happens to begin "Section eight of the report covers…".
@@ -162,7 +164,6 @@ def detect_segments(page_text: str) -> list[tuple[tuple[str, ...], str]]:
 
 
 _MD_HEADING_RE = re.compile(r"^(#{1,6})\s+(.+?)(?:\s+#+)?$")
-_MD_FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})(.*)$")
 
 
 def detect_markdown_segments(page_text: str) -> list[tuple[tuple[str, ...], str]]:
@@ -176,22 +177,15 @@ def detect_markdown_segments(page_text: str) -> list[tuple[tuple[str, ...], str]
     path: list[tuple[int, str]] = []
     lines: list[str] = []
     has_body = False
-    fence: str | None = None
 
     def flush() -> None:
         text = "\n".join(lines).strip()
         if text and has_body:
             result.append((tuple(title for _, title in path), text))
 
-    for line in page_text.split("\n"):
-        fence_match = _MD_FENCE_RE.match(line)
-        if fence_match:
-            marks, info = fence_match.groups()
-            if fence is None:
-                fence = marks
-            elif marks[0] == fence[0] and len(marks) >= len(fence) and not info.strip():
-                fence = None
-        heading = _MD_HEADING_RE.match(line) if fence is None and not fence_match else None
+    all_lines = page_text.split("\n")
+    for line, fenced in zip(all_lines, fenced_lines(all_lines), strict=True):
+        heading = None if fenced else _MD_HEADING_RE.match(line)
         if heading is None:
             lines.append(line)
             has_body = has_body or bool(line.strip())

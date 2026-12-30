@@ -140,7 +140,7 @@ def test_reranker_and_chunk_config_are_used(store: VectorStore) -> None:
         embedder=FakeEmbedder(),
         store=store,
         reranker=reranker,
-        chunk_config=ChunkConfig(target_chars=50, max_chars=60, overlap_chars=0),
+        chunker=ChunkConfig(target_chars=50, max_chars=60, overlap_chars=0),
         batch_size=2,
     )
     result = rag.index_text("some words here. " * 20, doc_id="d")

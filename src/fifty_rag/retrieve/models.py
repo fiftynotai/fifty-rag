@@ -76,7 +76,9 @@ class RetrievedChunk(BaseModel):
         description="Cosine similarity to the query. None if only the keywords matched.",
     )
     context: str | None = Field(
-        default=None, description="The text with its neighbours, if you asked for context."
+        default=None,
+        description="More text around the hit: its neighbours if you asked for "
+        "them, or what the chunker chose to give back.",
     )
     citation: Citation = Field(description="Where the text came from.")
 

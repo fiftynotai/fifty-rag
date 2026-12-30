@@ -16,8 +16,12 @@ First public version, 0.2.0.
   more types.
 - OCR for scanned PDF pages and images: on your own machine with Tesseract by default, or
   with `GeminiOCR`, `OpenAICompatibleOCR` or any function when you pass one.
-- Chunking along headings, with a size-based fallback. English and Arabic section markers
-  are recognized in PDF, text and unstyled Word files.
+- Chunking along headings, with long sections cut between paragraphs, lines or sentences.
+  Code and tables stay whole when they fit. English and Arabic section markers are
+  recognized in PDF, text and unstyled Word files.
+- A `Chunker` interface, with five more chunkers: `FixedSizeChunker`, `PageChunker`,
+  `RecordChunker`, `SmallToBigChunker` and `SemanticChunker`. Use your own class or function
+  for all files or per file type.
 - Embedding through the Gemini API or any OpenAI-compatible endpoint, plus an offline
   `FakeEmbedder`. Titles and headings are embedded with the text.
 - Four stores behind one `VectorStore` interface: `InMemoryStore`, `ChromaStore`,

@@ -95,6 +95,7 @@ _BLOCKS: Final = frozenset(
 _SKIPPED: Final = frozenset(
     ["button", "nav", "noscript", "script", "select", "style", "svg", "template"]
 )
+_PRE_RE: Final = re.compile(r"(^```$.*?^```$)", re.MULTILINE | re.DOTALL)
 _CHARSET_RE: Final = re.compile(rb"""charset\s*=\s*["']?\s*([\w-]+)""", re.IGNORECASE)
 
 
@@ -121,7 +122,9 @@ class _HtmlText(HTMLParser):
             self.out.append("\n\n" if tag in ("p", "table") else "\n")
             if tag == "li":
                 self.out.append("- ")
-            self._pre += tag == "pre"
+            if tag == "pre":
+                self._pre += 1
+                self.out.append("\n```\n" if self._pre == 1 else "")
         elif tag in ("td", "th"):
             self.out.append(" | ")
 
@@ -142,7 +145,9 @@ class _HtmlText(HTMLParser):
             self.out.append("\n\n")
         elif tag in _BLOCKS and tag not in ("li", "tr"):  # the next one starts a new line
             self.out.append("\n")
-            self._pre -= tag == "pre" and self._pre > 0
+            if tag == "pre" and self._pre:
+                self._pre -= 1
+                self.out.append("```\n\n" if self._pre == 0 else "")
 
     def handle_data(self, data: str) -> None:
         if self._skipping:
@@ -158,10 +163,12 @@ def html_to_markdown(source: str) -> tuple[str, str | None]:
     parser = _HtmlText()
     parser.feed(source)
     parser.close()
-    lines = [re.sub(r"^\| ", "", line.strip()) for line in "".join(parser.out).split("\n")]
-    # A heading whose text is wrapped in its own block would leave its marker alone on a line.
-    text = re.sub(r"^(#{1,6})\n+(?=[^\s#])", r"\1 ", "\n".join(lines), flags=re.MULTILINE)
-    return text, _one_line(parser.title) or None
+    parts = _PRE_RE.split("".join(parser.out))
+    for i in range(0, len(parts), 2):  # the odd ones are code, where spacing matters
+        lines = [re.sub(r"^\| ", "", line.strip()) for line in parts[i].split("\n")]
+        # A heading whose text is in a block of its own would leave its marker on another line.
+        parts[i] = re.sub(r"^(#{1,6})\n+(?=[^\s#])", r"\1 ", "\n".join(lines), flags=re.MULTILINE)
+    return "".join(parts), _one_line(parser.title) or None
 
 
 def _decode_html(data: bytes) -> str:
@@ -353,16 +360,20 @@ def read_xlsx(path: Path) -> Extracted:
     return Extracted(pages, markdown=True)
 
 
-def _flatten(value: Any, name: str = "") -> list[str]:
+def _flatten(value: Any, name: str = "", *, in_list: bool = False) -> list[str]:
     if isinstance(value, dict):
         return [
-            line for k, v in value.items() for line in _flatten(v, f"{name}.{k}" if name else k)
+            line
+            for k, v in value.items()
+            for line in _flatten(v, f"{name}.{k}" if name else k, in_list=in_list)
         ]
     if isinstance(value, list):
         if not any(isinstance(v, dict | list) for v in value):
             value = ", ".join(str(v) for v in value if v is not None)
         else:
-            return [line for v in value for line in [*_flatten(v, name), ""]]
+            # No gap inside an item, so that each item of the outer list stays in one piece.
+            gap = [] if in_list else [""]
+            return [line for v in value for line in [*_flatten(v, name, in_list=True), *gap]]
     if value is None or value == "":
         return []
     return [f"{name}: {value}" if name else str(value)]

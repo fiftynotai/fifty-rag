@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import Final, Literal, get_args
 
 from fifty_rag.embed.protocol import Embedder
@@ -23,6 +23,8 @@ SearchMode = Literal["hybrid", "vector", "keyword"]
 _CANDIDATES: Final[int] = 50
 # Reciprocal rank fusion: the usual constant. A hit ranked first by both sides scores 1.
 _RRF: Final[int] = 60
+# How often to look further, four times as far each time, when many hits share a context.
+_WIDER_SEARCHES: Final[int] = 4
 
 LangDetector = Callable[[str], str | None]
 """Maps a query to the language to search, or ``None`` to search all of them."""
@@ -83,6 +85,7 @@ class Retriever:
                 and product codes. ``"vector"`` or ``"keyword"`` uses only one of them.
                 Keyword search makes no embedding call.
             context: How many chunks before and after each hit to include in its ``context``.
+                Hits that already have one from their chunker keep it.
 
         Raises:
             ValueError: If an argument is out of range, the filter is invalid, or the
@@ -111,33 +114,50 @@ class Retriever:
             filters["lang"] = lang
 
         fetch = max(k, self._rerank_top_n) if self._reranker is not None else k
-        chunks = [
-            RetrievedChunk(
-                text=hit.document,
-                score=score,
-                similarity=similarity,
-                citation=Citation.from_metadata(hit.metadata),
-            )
-            for hit, score, similarity in self._find(query, fetch, filters or None, mode)
-            if threshold is None or (similarity is not None and similarity >= threshold)
-        ]
-        # Break ties by position so the order does not depend on the store.
-        chunks.sort(key=lambda c: (-c.score, c.citation.doc_id, c.citation.index))
-        final = self._maybe_rerank(query, chunks[:fetch], k=k)
+        vector = None if mode == "keyword" else self._embedder.embed_query(query).vectors[0]
+        wanted = fetch
+        for _ in range(_WIDER_SEARCHES):
+            found = self._find(query, vector, fetch, filters or None, mode)
+            chunks = [
+                RetrievedChunk(
+                    text=hit.document,
+                    context=str(hit.metadata["context_text"])
+                    if "context_text" in hit.metadata
+                    else None,
+                    score=score,
+                    similarity=similarity,
+                    citation=Citation.from_metadata(hit.metadata),
+                )
+                for hit, score, similarity in found
+                if threshold is None or (similarity is not None and similarity >= threshold)
+            ]
+            # Break ties by position so the order does not depend on the store.
+            chunks.sort(key=lambda c: (-c.score, c.citation.doc_id, c.citation.index))
+            unique = _once_per_context(chunks)
+            # Hits that share a context count once, so look further to still find enough.
+            enough = len(unique) >= wanted or len(unique) == len(chunks)
+            if enough or len(chunks) < len(found) or len(found) < fetch:
+                break
+            fetch *= 4
+        final = self._maybe_rerank(query, unique[:wanted], k=k)
         if context:
-            final = [self._with_context(chunk, context) for chunk in final]
+            final = [c if c.context else self._with_context(c, context) for c in final]
         _log.debug("retrieve.done mode=%s lang=%s k=%s returned=%s", mode, lang, k, len(final))
         return RetrievalResult(query=query, lang=lang, chunks=tuple(final))
 
     def _find(
-        self, query: str, fetch: int, where: Where | None, mode: SearchMode
+        self,
+        query: str,
+        vector: Sequence[float] | None,
+        fetch: int,
+        where: Where | None,
+        mode: SearchMode,
     ) -> list[tuple[StoreHit, float, float | None]]:
         """Return hits, unordered, with their score and similarity."""
-        if mode == "keyword":
+        if vector is None:
             hits = self._store.keyword_search(query, k=fetch, where=where)
             best = max((h.score for h in hits), default=1.0)
             return [(h, h.score / best, None) for h in hits]
-        vector = self._embedder.embed_query(query).vectors[0]
         if mode == "vector":
             hits = self._store.query(vector, k=fetch, where=where)
             return [(h, h.score, h.score) for h in hits]
@@ -213,6 +233,20 @@ class Retriever:
             _log.warning("retrieve.rerank_empty_order k=%s n_candidates=%s", k, len(candidates))
             return candidates[:k]
         return reranked[:k]
+
+
+def _once_per_context(chunks: Sequence[RetrievedChunk]) -> list[RetrievedChunk]:
+    """Keep the best hit of those whose chunker gave them the same context."""
+    seen: set[tuple[str, str | None, str]] = set()
+    kept = []
+    for chunk in chunks:
+        if chunk.context is not None:
+            key = (chunk.citation.doc_id, chunk.citation.lang, chunk.context)
+            if key in seen:
+                continue
+            seen.add(key)
+        kept.append(chunk)
+    return kept
 
 
 def _join(before: str, after: str) -> str:

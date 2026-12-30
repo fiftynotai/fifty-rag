@@ -98,7 +98,7 @@ def test_headings_and_title_are_searchable(store: VectorStore) -> None:
 def test_context_joins_neighbours_without_repeating_overlap(store: VectorStore) -> None:
     words = " ".join(f"word{i}" for i in range(100))
     config = ChunkConfig(target_chars=120, max_chars=150, overlap_chars=40)
-    rag = RagPipeline(embedder=FakeEmbedder(), store=store, chunk_config=config)
+    rag = RagPipeline(embedder=FakeEmbedder(), store=store, chunker=config)
     rag.index_text(words, doc_id="a", lang="en")
     rag.index_text(words, doc_id="b")
     hit = rag.search("word50", k=1, mode="keyword", where={"doc_id": "a"}, context=1).chunks[0]

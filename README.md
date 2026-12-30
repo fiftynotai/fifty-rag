@@ -8,7 +8,7 @@ fifty-rag is a plug-and-play rag pipeline for python. point it at a folder, ask 
 ## At a glance
 
 - reads pdf, word, powerpoint, excel, opendocument, epub, html, email, csv, json, markdown and text. scanned pdfs too, on your own machine or with an ai model. any other type through a function of yours.
-- splits documents along their headings, so a citation names the section and the page.
+- splits documents along their headings, so a citation names the section and the page. five other ways to split are built in, and yours can be a plain function.
 - searches by meaning and by exact words together, so names, codes and error numbers are found.
 - stores vectors in memory, in a chromadb folder, in postgres (pgvector) or in qdrant.
 - embeds with gemini or any openai-compatible endpoint: openai, openrouter, vllm, ollama. busy servers are tried again.
@@ -130,6 +130,71 @@ rag = RagPipeline(embedder=embedder, store=store, ocr=GeminiOCR(api_key="...", m
 - images in a folder are read only when you pass `ocr=`, because most are logos and screenshots. a single image given to `index` is always read.
 - any function from image bytes to text works as `ocr`, and `ocr=None` turns it off.
 
+### Chunking
+
+Documents are split into chunks, and search finds chunks. The default splits at headings and only cuts sections that are too long, between paragraphs, lines or sentences. Code blocks and tables stay whole when they fit, and a markdown table that must be cut keeps its header in every part.
+
+```python
+from fifty_rag import ChunkConfig, PageChunker, RagPipeline, RecordChunker, SmallToBigChunker
+
+rag = RagPipeline(
+    embedder=embedder,
+    store=store,
+    chunker=SmallToBigChunker(),  # for everything else
+    chunkers={
+        ".csv": RecordChunker(),
+        ".pptx": PageChunker(),
+        ".md": ChunkConfig(target_chars=500, max_chars=800),  # the default, with other sizes
+    },
+)
+```
+
+| Chunker | One chunk is | Good for |
+| --- | --- | --- |
+| `SectionChunker` | a section under a heading | most documents. the default |
+| `FixedSizeChunker` | the same amount of text each time | text without structure, or a baseline to compare with |
+| `PageChunker` | a page, slide or sheet | slides, forms |
+| `RecordChunker` | a table row, json item or paragraph | product lists, exports, faqs |
+| `SmallToBigChunker` | a small piece, but the hit's `context` is the whole section | precise questions that need the text around the answer |
+| `SemanticChunker` | a run of sentences on one topic | long text without headings, such as transcripts |
+
+- all take a `ChunkConfig`. sizes are in characters; pass `size_fn` to count something else, such as tokens.
+- `SmallToBigChunker(PageChunker())` gives back pages instead of sections. each section or page is returned once, and stored with every small piece, so the store gets several times larger.
+- `SemanticChunker(embedder)` embeds long text one extra time to find where the topic changes, about four times the embedding tokens in total. the other chunkers cost nothing extra.
+- after changing a chunker, index again. only the files it affects are embedded again.
+
+Your own chunker is a function from a document to its parts:
+
+```python
+from fifty_rag import IngestedDocument, Piece
+
+
+def by_speaker(document: IngestedDocument):
+    for line in document.text.splitlines():
+        speaker, _, words = line.partition(": ")
+        yield Piece(text=words, metadata={"speaker": speaker})
+
+
+rag = RagPipeline(embedder=embedder, store=store, chunkers={".txt": by_speaker})
+rag.search("refund", where={"speaker": "Ann"})
+```
+
+It can return plain strings too. A `Piece` can also set `heading_path`, `pages`, and `context`: the text to give back instead of the one searched, so you can index a summary and return the original. For a chunker with settings, write a class with a `chunk(document)` method: that is the `Chunker` protocol all the built-in ones follow. Give it a `__repr__` with its settings, so that changing them indexes the files again. After changing only its code, use `force=True`.
+
+To find out which one suits your documents, score them:
+
+```python
+from fifty_rag import InMemoryStore, SectionChunker, evaluate, load_eval_cases
+
+cases = load_eval_cases("questions.json")
+for chunker in (SectionChunker(), SmallToBigChunker(), PageChunker()):
+    rag = RagPipeline(embedder=embedder, store=InMemoryStore(), chunker=chunker)
+    rag.index("docs/")
+    print(chunker, evaluate(rag, cases))
+```
+
+`questions.json` is described under [measuring](#measuring).
+
 ### Stores
 
 ```python
@@ -156,7 +221,7 @@ rag.search("refunds", context=1)
 
 `mode` is `"hybrid"` by default, which combines the other two: `"vector"` finds the same meaning, `"keyword"` the same words. Keyword search ignores case and accents but matches whole words only, so `refund` does not find `refunds` by keyword.
 
-`context=1` adds the chunk before and after each hit, in `hit.context`.
+`context=1` adds the chunk before and after each hit, in `hit.context`. Hits from a `SmallToBigChunker` already have a context and keep it.
 
 All conditions must match. An invalid filter raises an error; it never falls back to matching everything.
 
@@ -218,7 +283,7 @@ The model only picks the query. `where` is set by you and hidden from the model.
 
 ### Bring your own parts
 
-`Embedder`, `VectorStore` and `RerankClient` are protocols: any class with the right methods fits, no base class needed. [`InMemoryStore`](src/fifty_rag/store/memory.py) is a short example of a store, and [`test_conformance.py`](tests/store/test_conformance.py) is the suite to run yours through.
+`Embedder`, `VectorStore`, `Chunker` and `RerankClient` are protocols: any class with the right methods fits, no base class needed. [`InMemoryStore`](src/fifty_rag/store/memory.py) is a short example of a store, and [`test_conformance.py`](tests/store/test_conformance.py) is the suite to run yours through.
 
 ### Async
 

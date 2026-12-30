@@ -9,41 +9,37 @@ other right-to-left text is stored exactly as written.
 from __future__ import annotations
 
 import re
+import textwrap
 import unicodedata
 
-# Collapse runs of *horizontal* whitespace (spaces, tabs, and any non-newline
-# Unicode separator such as NBSP) within a line to a single ASCII space. The
-# negative-lookahead-free approach: match horizontal whitespace explicitly so we
-# never consume a newline. ``[^\S\n]`` = "whitespace that is not a newline".
-_HORIZONTAL_WS_RUN_RE = re.compile(r"[^\S\n]+")
-# Trailing horizontal whitespace at the end of each line (before the newline).
-_TRAILING_WS_RE = re.compile(r"[^\S\n]+$", re.MULTILINE)
-# Three or more newlines (a "big" gap) → exactly two (one paragraph break). A
-# single newline (soft line break) and a double newline (paragraph break) are
-# both preserved. Horizontal whitespace between the newlines is tolerated because
-# trailing/intra-line collapse runs first.
-_PARAGRAPH_BREAK_RE = re.compile(r"\n{3,}")
+from fifty_rag._markdown import fenced_lines
+
+# Whitespace other than a newline: spaces, tabs, no-break spaces and so on.
+_SPACES_RE = re.compile(r"[^\S\n]+")
 
 
-def normalize_text(text: str) -> str:
-    """Return ``text`` NFC-normalized, structure-preserving, ends stripped.
+def normalize_text(text: str, *, keep_layout: bool = False) -> str:
+    """Return ``text`` with clean spacing and Unicode, and its line breaks kept.
 
-    Line breaks and paragraph breaks are preserved; only intra-line whitespace
-    runs are collapsed to a single space and trailing per-line spaces trimmed.
-    Arabic (and all other) non-whitespace codepoints are preserved untouched.
-    The result is idempotent: ``normalize_text(x) == normalize_text(normalize_text(x))``.
+    With ``keep_layout``, indentation that not all lines share is kept, and fenced code is left as it is. Use it for
+    formats where spacing was typed by someone, not guessed from positions on a page.
+    Applying the function again changes nothing.
     """
-    nfc = unicodedata.normalize("NFC", text)
-    # 1. Unify line endings to "\n" so subsequent newline logic is simple.
-    unified = nfc.replace("\r\n", "\n").replace("\r", "\n")
-    # 2. Collapse runs of horizontal whitespace within lines to one space.
-    collapsed = _HORIZONTAL_WS_RUN_RE.sub(" ", unified)
-    # 3. Trim trailing horizontal whitespace on each line.
-    trimmed = _TRAILING_WS_RE.sub("", collapsed)
-    # 4. Collapse 3+ consecutive newlines to a single paragraph break (two).
-    paragraphs = _PARAGRAPH_BREAK_RE.sub("\n\n", trimmed)
-    # 5. Strip leading/trailing whitespace from the whole string.
-    return paragraphs.strip()
+    text = unicodedata.normalize("NFC", text).replace("\r\n", "\n").replace("\r", "\n")
+    lines = text.split("\n")
+    fenced = fenced_lines(lines) if keep_layout else [False] * len(lines)
+    result: list[str] = []
+    for line, is_code in zip(lines, fenced, strict=True):
+        if is_code:
+            result.append(line.rstrip())
+            continue
+        clean = _SPACES_RE.sub(" ", line).rstrip()
+        if keep_layout and clean:
+            clean = line[: len(line) - len(line.lstrip())] + clean.lstrip()
+        if clean or result[-1:] != [""]:
+            result.append(clean)
+    joined = "\n".join(result)
+    return textwrap.dedent(joined).strip("\n") if keep_layout else joined.strip()
 
 
 __all__ = ["normalize_text"]

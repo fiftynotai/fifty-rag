@@ -15,6 +15,9 @@ class Chunk(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     text: str = Field(min_length=1, description="Chunk text (non-empty).")
+    context: str | None = Field(
+        default=None, description="Larger text to give back with a hit instead of the chunk's own."
+    )
     doc_id: str = Field(min_length=1, description="Id of the document it came from.")
     lang: str | None = Field(default=None, min_length=1, description="Document language.")
     file: str | None = Field(default=None, description="File name or relative path.")
@@ -40,14 +43,14 @@ class Chunk(BaseModel):
 class ChunkConfig(BaseModel):
     """Chunk sizes, in characters unless you pass another ``size_fn`` (such as a token count).
 
-    A detected section is kept whole up to ``max_chars``. Larger ones are split into
+    A section, page or record is kept whole up to ``max_chars``. Larger ones are split into
     pieces of about ``target_chars`` that overlap by up to ``overlap_chars``.
     """
 
     model_config = ConfigDict(extra="forbid", arbitrary_types_allowed=True)
 
     target_chars: int = Field(default=1000, gt=0, description="Size to aim for when splitting.")
-    max_chars: int = Field(default=1400, gt=0, description="Largest section kept whole.")
+    max_chars: int = Field(default=1400, gt=0, description="Largest chunk.")
     overlap_chars: int = Field(default=150, ge=0, description="Overlap between split pieces.")
     size_fn: Callable[[str], int] = Field(default=len, description="Measures a text's size.")
 

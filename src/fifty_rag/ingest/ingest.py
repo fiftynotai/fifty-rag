@@ -16,9 +16,14 @@ from fifty_rag.ingest.ocr import DEFAULT_OCR, OCR
 
 
 def _assemble(raw: Extracted, meta: DocumentMetadata, ext: str) -> IngestedDocument:
-    pages = tuple(PageText(index=i, text=normalize_text(t)) for i, t in enumerate(raw.pages))
-    text = "\n".join(p.text for p in pages if p.text).strip()
-    if not text:
+    # Spaces in a PDF are guessed from positions on the page. Elsewhere, someone typed them.
+    keep_layout = ext != "pdf"
+    pages = tuple(
+        PageText(index=i, text=normalize_text(t, keep_layout=keep_layout))
+        for i, t in enumerate(raw.pages)
+    )
+    text = "\n".join(p.text for p in pages if p.text)
+    if not text.strip():
         raise EmptyDocumentError(
             f"document {meta.file or meta.doc_id!r} has no extractable text",
             context={"file": meta.file, "doc_id": meta.doc_id},
@@ -95,8 +100,8 @@ def ingest_corpus(
 ) -> list[IngestedDocument]:
     """Load every document listed in a manifest, in manifest order.
 
-    Each row's ``file`` is resolved against ``root`` and must stay inside it. ``ocr`` and ``loaders``
-    are those of :func:`ingest_document`.
+    Each row's ``file`` is resolved against ``root`` and must stay inside it. ``ocr``
+    and ``loaders`` are those of :func:`ingest_document`.
 
     Raises:
         ManifestError: If the manifest is invalid or a row points outside ``root``.
