@@ -1,7 +1,7 @@
 # fifty-rag
 
 [![CI](https://github.com/fiftynotai/fifty-rag/actions/workflows/ci.yml/badge.svg)](https://github.com/fiftynotai/fifty-rag/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/fiftynotai/fifty-rag/blob/main/LICENSE)
 
 fifty-rag is a plug-and-play rag pipeline for python. point it at a folder, ask a question, get back the passages that answer it, each with a citation, or a written answer that cites them. it handles loading, chunking, embedding, storage, search, reranking and answering, and every one of those parts can be swapped.
 
@@ -20,7 +20,7 @@ fifty-rag is a plug-and-play rag pipeline for python. point it at a folder, ask 
 ## Installation
 
 ```
-pip install 'fifty-rag[chroma] @ git+https://github.com/fiftynotai/fifty-rag'
+pip install 'fifty-rag[chroma]'
 ```
 
 Extras:
@@ -106,7 +106,7 @@ rag.delete("hours")
 - two folders with same-named files need a `prefix=` each, or one replaces the other.
 - `on_error="skip"` carries on past unreadable files and lists them in the result.
 
-To set an id, title or language per document, list them in a manifest and use `rag.index_documents(ingest_corpus("docs", "docs/manifest.json"))` with `pathlib.Path` arguments. The format is in [`manifest.py`](src/fifty_rag/ingest/manifest.py).
+To set an id, title or language per document, list them in a manifest and use `rag.index_documents(ingest_corpus("docs", "docs/manifest.json"))` with `pathlib.Path` arguments. The format is in [`manifest.py`](https://github.com/fiftynotai/fifty-rag/blob/main/src/fifty_rag/ingest/manifest.py).
 
 ### File types
 
@@ -302,7 +302,7 @@ The model only picks the query. `where` is set by you and hidden from the model.
 
 ### Bring your own parts
 
-`Embedder`, `VectorStore`, `Chunker` and `RerankClient` are protocols: any class with the right methods fits, no base class needed. [`InMemoryStore`](src/fifty_rag/store/memory.py) is a short example of a store, and [`test_conformance.py`](tests/store/test_conformance.py) is the suite to run yours through.
+`Embedder`, `VectorStore`, `Chunker` and `RerankClient` are protocols: any class with the right methods fits, no base class needed. [`InMemoryStore`](https://github.com/fiftynotai/fifty-rag/blob/main/src/fifty_rag/store/memory.py) is a short example of a store, and [`test_conformance.py`](https://github.com/fiftynotai/fifty-rag/blob/main/tests/store/test_conformance.py) is the suite to run yours through.
 
 ### Async
 
@@ -319,4 +319,4 @@ Tests that need a database server are skipped unless `FIFTY_RAG_TEST_POSTGRES_UR
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](https://github.com/fiftynotai/fifty-rag/blob/main/LICENSE).

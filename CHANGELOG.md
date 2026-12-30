@@ -6,7 +6,9 @@ All notable changes to `fifty-rag` are documented here. The format is based on
 
 ## [Unreleased]
 
-First public version, 0.2.0.
+## [0.2.0] - 2026-12-30
+
+First public version.
 
 ### Added
 - `RagPipeline`: index a file, a folder or plain text, search it, answer questions from it,
@@ -37,3 +39,6 @@ First public version, 0.2.0.
 - Optional reranking by a rerank model (`ApiReranker`) or a chat model (`ChatReranker`). If it fails, the search still
   answers with the original ranking.
 - `fifty_rag.agent.search_tool`: a search tool for `fifty-agent-sdk` agents (`agent` extra).
+
+[Unreleased]: https://github.com/fiftynotai/fifty-rag/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/fiftynotai/fifty-rag/releases/tag/v0.2.0
